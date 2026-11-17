@@ -1,0 +1,42 @@
+:root {
+  --bg-primary: #06080f;
+  --bg-panel: #0d121f;
+  --bg-card: #121a2d;
+  --border-subtle: rgba(56, 189, 248, 0.16);
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --safe-green: #10b981;
+  --safe-bg: rgba(16, 185, 129, 0.15);
+  --warn-orange: #f59e0b;
+  --warn-bg: rgba(245, 158, 11, 0.16);
+  --danger-red: #ef4444;
+  --danger-bg: rgba(239, 68, 68, 0.18);
+  --accent-cyan: #06b6d4;
+  --accent-purple: #9945ff;
+  --solana-green: #14f195;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html, body {
+  width: 1920px;
+  height: 1080px;
+  max-width: 1920px;
+  max-height: 1080px;
+  overflow: hidden !important;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
