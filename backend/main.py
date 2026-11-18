@@ -2,9 +2,9 @@ import asyncio
 import hashlib
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import edge_tts
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -48,7 +48,7 @@ class ConnectionManager:
         for connection in list(self.active_connections):
             try:
                 await connection.send_json(message)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 stale.append(connection)
         for s in stale:
             self.disconnect(s)
@@ -59,7 +59,7 @@ news_bot = NewsBot()
 scanner = MemecoinScanner(news_bot=news_bot)
 
 
-async def generate_tts_audio(text: str, prefix: str = "gem") -> Optional[str]:
+async def generate_tts_audio(text: str, prefix: str = "gem") -> str | None:
     """
     Uses `edge-tts` to synthesize a short MP3 audio alert for new SAFE gems or !check results.
     Returns the relative audio endpoint path `/api/audio/{filename}` if successful.
@@ -85,7 +85,7 @@ async def generate_tts_audio(text: str, prefix: str = "gem") -> Optional[str]:
         await asyncio.wait_for(communicate.save(str(filepath)), timeout=8.0)
         if filepath.exists() and filepath.stat().st_size > 0:
             return f"/api/audio/{filename}"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("edge-tts generation skipped/failed: %s", exc)
     return None
 
@@ -94,7 +94,7 @@ def build_whale_alert_tts_text(alert: dict[str, Any]) -> str:
     if alert.get("tts_text"):
         return str(alert["tts_text"])
     symbol = alert.get("symbol", "Token")
-    amount = int(round(float(alert.get("volume_5m") or 0.0)))
+    amount = round(float(alert.get("volume_5m") or 0.0))
     return (
         f"Whale alert on {symbol}! "
         f"A massive buy order of {amount} dollars just hit the pool."
@@ -113,7 +113,7 @@ async def handle_scan_cycle_result(result: dict[str, list[dict[str, Any]]]) -> N
                 "type": "SCAN_UPDATE",
                 "tokens": scanner.tokens,
                 "stats": scanner.stats,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
         )
 
@@ -133,7 +133,7 @@ async def handle_scan_cycle_result(result: dict[str, list[dict[str, Any]]]) -> N
                 "ai_verdict": gem_payload.get("ai_verdict"),
                 "tts_text": tts_text,
                 "audio_url": audio_path,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
         )
 
@@ -150,7 +150,7 @@ async def handle_scan_cycle_result(result: dict[str, list[dict[str, Any]]]) -> N
                 "alert": alert_payload,
                 "tts_text": tts_text,
                 "audio_url": audio_path,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
         )
 
@@ -160,7 +160,7 @@ async def handle_news_broadcast(news_item: dict[str, Any]) -> None:
         {
             "type": "BREAKING_NEWS",
             "news": news_item,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
     )
 
@@ -201,7 +201,7 @@ async def health_check() -> dict[str, Any]:
         "active_ws_clients": len(ws_manager.active_connections),
         "tokens_cached": len(scanner.tokens),
         "stats": scanner.stats,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 
@@ -215,7 +215,7 @@ async def get_initial_state() -> dict[str, Any]:
         "news": news_bot.recent_news[:15],
         "whale_alerts": news_bot.whale_alerts[:15],
         "stats": scanner.stats,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 
@@ -245,7 +245,7 @@ async def check_token_endpoint(token_address: str) -> dict[str, Any]:
         "ai_verdict": audit_result.get("ai_verdict"),
         "tts_text": tts_text,
         "audio_url": audio_url,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
     }
     await ws_manager.broadcast(event_payload)
     return event_payload
@@ -273,7 +273,7 @@ async def websocket_live(websocket: WebSocket) -> None:
                 "news": news_bot.recent_news[:15],
                 "whale_alerts": news_bot.whale_alerts[:15],
                 "stats": scanner.stats,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
         )
         while True:
@@ -284,10 +284,10 @@ async def websocket_live(websocket: WebSocket) -> None:
                 if len(mint) >= 20:
                     await check_token_endpoint(mint)
             elif isinstance(data, dict) and data.get("action") == "ping":
-                await websocket.send_json({"type": "PONG", "timestamp": datetime.now(timezone.utc).isoformat()})
+                await websocket.send_json({"type": "PONG", "timestamp": datetime.now(UTC).isoformat()})
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket)
-    except Exception:
+    except Exception:  # noqa: BLE001
         ws_manager.disconnect(websocket)
 
 

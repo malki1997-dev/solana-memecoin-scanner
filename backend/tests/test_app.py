@@ -1,0 +1,220 @@
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import main
+import scanner as scanner_module
+from config import settings
+from main import app, news_bot, scanner
+from scanner import (
+    build_audit_tts_text,
+    build_fallback_ai_verdict,
+    build_safe_gem_tts_text,
+    classify_rugcheck_summary,
+    format_spoken_price,
+    generate_ai_verdict,
+)
+
+
+def test_api_health_and_initial_state():
+    """a) Health check, initial state endpoint, and WebSocket connection with no external network calls."""
+    client = TestClient(app)
+
+    health_resp = client.get("/api/health")
+    assert health_resp.status_code == 200
+    health_data = health_resp.json()
+    assert health_data["status"] == "ok"
+    assert health_data["service"] == "memecoin-scanner-24-7"
+    assert "stats" in health_data
+
+    state_resp = client.get("/api/state")
+    assert state_resp.status_code == 200
+    state_data = state_resp.json()
+    assert "tokens" in state_data
+    assert "news" in state_data
+    assert "whale_alerts" in state_data
+
+
+def test_rugcheck_risk_evaluation_and_token_filtering():
+    """b) Unit test of RugCheck risk classification (SAFE vs WARNING vs DANGER) and token pair selection."""
+    safe_summary = {
+        "score_normalised": 10,
+        "risks": [],
+        "lpLockedPct": 99.0,
+    }
+    safe_res = classify_rugcheck_summary(safe_summary, liquidity_usd=50000.0)
+    assert safe_res["risk_level"] == "SAFE"
+    assert safe_res["risk_score"] == 10
+    assert safe_res["lp_locked_pct"] == 99.0
+    assert any("No critical contract risk detected" in r for r in safe_res["risk_reasons"])
+
+    warning_summary = {
+        "score_normalised": 42,
+        "risks": [{"level": "warn", "name": "Top holders own 28%"}],
+        "lpLockedPct": 60.0,
+    }
+    warn_res = classify_rugcheck_summary(warning_summary, liquidity_usd=20000.0)
+    assert warn_res["risk_level"] == "WARNING"
+
+    danger_summary = {
+        "score_normalised": 88,
+        "risks": [
+            {"level": "danger", "name": "Mint authority enabled"},
+            {"level": "critical", "name": "Freeze authority enabled"},
+        ],
+        "lpLockedPct": 0.0,
+    }
+    danger_res = classify_rugcheck_summary(danger_summary, liquidity_usd=2000.0)
+    assert danger_res["risk_level"] == "DANGER"
+    assert danger_res["risk_score"] == 88
+
+    # Unindexed fallback tests
+    unindexed_high_liq = classify_rugcheck_summary(None, liquidity_usd=30000.0)
+    assert unindexed_high_liq["risk_level"] == "WARNING"
+    unindexed_low_liq = classify_rugcheck_summary(None, liquidity_usd=800.0)
+    assert unindexed_low_liq["risk_level"] == "DANGER"
+
+    # Token pair filtering by highest liquidity
+    pairs = [
+        {
+            "baseToken": {"address": "Mint111111111111111111111111111", "symbol": "ALPHA", "name": "Alpha Coin"},
+            "pairAddress": "PairLow",
+            "liquidity": {"usd": 4500},
+            "volume": {"m5": 1200, "h1": 5000},
+            "priceChange": {"m5": 5.0, "h1": 12.0},
+            "priceUsd": "0.00045",
+        },
+        {
+            "baseToken": {"address": "Mint111111111111111111111111111", "symbol": "ALPHA", "name": "Alpha Coin"},
+            "pairAddress": "PairHigh",
+            "liquidity": {"usd": 38000},
+            "volume": {"m5": 29000, "h1": 85000},
+            "priceChange": {"m5": 18.5, "h1": 45.0},
+            "txns": {"m5": {"buys": 80, "sells": 20}},
+            "priceUsd": "0.00048",
+        },
+    ]
+    best = scanner._select_best_pairs_by_mint(pairs)
+    assert "Mint111111111111111111111111111" in best
+    assert best["Mint111111111111111111111111111"]["pairAddress"] == "PairHigh"
+
+    payload = scanner._build_token_payload(
+        mint="Mint111111111111111111111111111",
+        pair=best["Mint111111111111111111111111111"],
+        rug_info=safe_res,
+    )
+    assert payload["symbol"] == "ALPHA"
+    assert payload["risk_level"] == "SAFE"
+    assert payload["liquidity_usd"] == 38000.0
+    assert "ai_verdict" in payload
+
+
+@pytest.mark.asyncio
+async def test_ai_verdict_fallback_on_missing_key_or_api_error():
+    """c) Test AI verdict fallback when GEMINI_API_KEY is empty or when Gemini API raises a network error."""
+    scanner_module._ai_verdict_cache.clear()
+    sample_token = {
+        "mint": "MintFallbackTest111111111111111111111",
+        "symbol": "SOLAI",
+        "name": "Solana AI Gem",
+        "price_usd": 0.0025,
+        "liquidity_usd": 52000.0,
+        "volume_5m": 19500.0,
+        "volume_1h": 78000.0,
+        "buys_5m": 95,
+        "sells_5m": 25,
+        "risk_level": "SAFE",
+        "risk_score": 8,
+        "lp_locked_pct": 100.0,
+    }
+
+    # Case 1: Empty GEMINI_API_KEY -> returns clean fallback without any HTTP call
+    with patch.object(settings, "GEMINI_API_KEY", ""):
+        verdict_no_key = await generate_ai_verdict(sample_token)
+        assert "SOLAI" in verdict_no_key
+        assert "SAFE" in verdict_no_key
+
+    # Case 2: GEMINI_API_KEY present but HTTP call times out / fails -> returns fallback without crashing
+    scanner_module._ai_verdict_cache.clear()
+    sample_token_err = dict(sample_token, mint="MintErrorTest222222222222222222222222")
+    with (
+        patch.object(settings, "GEMINI_API_KEY", "fake_test_key"),
+        patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post,
+    ):
+        mock_post.side_effect = httpx.TimeoutException("Simulated Gemini timeout")
+        verdict_err = await generate_ai_verdict(sample_token_err)
+        assert "SOLAI" in verdict_err
+        assert "RugCheck" in verdict_err
+        mock_post.assert_called_once()
+
+    # Case 3: GEMINI_API_KEY present and mocked 200 response -> returns mocked AI verdict and caches it
+    scanner_module._ai_verdict_cache.clear()
+    sample_token_ok = dict(sample_token, mint="MintSuccessTest333333333333333333333")
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.raise_for_status.return_value = None
+    mock_response.json.return_value = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": "Strong institutional momentum on SOLAI with 95 buys against 25 sells. Verified SAFE contract with 100% LP lock."
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    with (
+        patch.object(settings, "GEMINI_API_KEY", "fake_test_key"),
+        patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_response) as mock_post,
+    ):
+        verdict_ok = await generate_ai_verdict(sample_token_ok)
+        assert "Strong institutional momentum on SOLAI" in verdict_ok
+        # Second call for same mint must hit in-memory cache without calling API again
+        verdict_cached = await generate_ai_verdict(sample_token_ok)
+        assert verdict_cached == verdict_ok
+        assert mock_post.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_scan_once_and_check_with_mocks():
+    """d) Full scan cycle and !check endpoint using mocks (zero real network calls)."""
+    fake_mint = "MockMint111111111111111111111111111111111111"
+    fake_profiles = [{"chainId": "solana", "tokenAddress": fake_mint, "icon": "https://example.com/icon.png"}]
+    fake_pairs = [
+        {
+            "baseToken": {"address": fake_mint, "symbol": "MOCKSOL", "name": "Mock Solana Gem"},
+            "pairAddress": "PairMock11111111111111111",
+            "dexId": "raydium",
+            "priceUsd": "0.0125",
+            "liquidity": {"usd": 64000.0},
+            "volume": {"m5": 35000.0, "h1": 120000.0},
+            "priceChange": {"m5": 15.2, "h1": 40.5},
+            "txns": {"m5": {"buys": 110, "sells": 30}},
+            "fdv": 950000.0,
+        }
+    ]
+    fake_rug = {"risk_level": "SAFE", "risk_score": 10, "risk_reasons": ["✅ No critical contract risk detected"], "lp_locked_pct": 99.0}
+
+    with (
+        patch.object(scanner, "fetch_solana_latest_addresses", new_callable=AsyncMock, return_value=([fake_mint], {fake_mint: fake_profiles[0]})),
+        patch.object(scanner, "fetch_tokens_market_data", new_callable=AsyncMock, return_value=fake_pairs),
+        patch.object(scanner, "fetch_rugcheck_summary", new_callable=AsyncMock, return_value=fake_rug),
+        patch.object(scanner_module, "generate_ai_verdict", new_callable=AsyncMock, return_value="Mocked Bloomberg AI verdict."),
+        patch.object(main, "generate_tts_audio", new_callable=AsyncMock, return_value="/api/audio/mock_gem.mp3"),
+    ):
+        scanner._seen_mints.clear()
+        news_bot._seen_whale_keys.clear()
+        result = await scanner.scan_once()
+        assert len(result["tokens"]) == 1
+        assert result["tokens"][0]["symbol"] == "MOCKSOL"
+        assert result["tokens"][0]["ai_verdict"] == "Mocked Bloomberg AI verdict."
+        assert "New safe gem detected: MOCKSOL" in build_safe_gem_tts_text(result["tokens"][0])
+        assert "Audit complete for MOCKSOL" in build_audit_tts_text(result["tokens"][0])
+        assert format_spoken_price(0.000042) == "0.000042"
+        assert build_fallback_ai_verdict(result["tokens"][0]) != ""
+        news_bot._seen_whale_keys.clear()

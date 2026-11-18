@@ -1,6 +1,6 @@
-import pytest
 from fastapi.testclient import TestClient
 
+import main as main_module
 from main import app, news_bot, scanner
 from scanner import classify_rugcheck_summary
 
@@ -43,6 +43,7 @@ def test_classify_rugcheck_danger():
 
 
 def test_whale_alert_detection():
+    news_bot._seen_whale_keys.clear()
     token = {
         "mint": "So11111111111111111111111111111111111111112",
         "symbol": "BONK2",
@@ -58,6 +59,7 @@ def test_whale_alert_detection():
     assert alert["type"] == "WHALE_ALERT"
     assert alert["category"] == "WHALE BUY"
     assert "BONK2" in alert["title"]
+    assert "Whale alert on BONK2!" in alert["tts_text"]
 
 
 def test_api_health_and_state():
@@ -102,7 +104,15 @@ def test_websocket_live_and_check_endpoint(monkeypatch):
             "is_manual_check": True,
         }
 
+    async def fake_tts(text: str, prefix: str = "gem"):
+        return f"/api/audio/{prefix}_mock.mp3"
+
+    async def fake_verdict(token_data: dict):
+        return "Clean SAFE contract with strong liquidity depth on Solana."
+
     monkeypatch.setattr(scanner, "audit_token_on_demand", fake_audit)
+    monkeypatch.setattr(main_module, "generate_tts_audio", fake_tts)
+    monkeypatch.setattr(main_module, "generate_ai_verdict", fake_verdict)
 
     client = TestClient(app)
     with client.websocket_connect("/ws/live") as ws:

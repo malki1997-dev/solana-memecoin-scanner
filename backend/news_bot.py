@@ -2,8 +2,10 @@ import asyncio
 import logging
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
-from typing import Any, Callable, Coroutine, Optional
+from collections.abc import Callable, Coroutine
+from datetime import UTC, datetime
+from typing import Any
+
 import httpx
 
 from config import settings
@@ -24,7 +26,7 @@ class NewsBot:
         self._seen_whale_keys: dict[str, float] = {}
         self._running: bool = False
 
-    async def fetch_latest_news(self, client: Optional[httpx.AsyncClient] = None) -> list[dict[str, Any]]:
+    async def fetch_latest_news(self, client: httpx.AsyncClient | None = None) -> list[dict[str, Any]]:
         """
         Attempts CryptoPanic API first if API key is set, otherwise uses RSS fallback.
         """
@@ -39,7 +41,7 @@ class NewsBot:
                 new_items = await self._fetch_cryptopanic(client)
             if not new_items:
                 new_items = await self._fetch_rss_fallback(client)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("News fetch error: %s", exc)
 
         if close_client:
@@ -54,7 +56,7 @@ class NewsBot:
                 "title": "SOLANA DEX SCANNER 24/7 ACTIVE — LIVE LIQUIDITY & WHALE VOLUME MONITORING",
                 "source": "Scanner System",
                 "url": "",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
             self.recent_news.append(seed_item)
             new_items.append(seed_item)
@@ -86,7 +88,7 @@ class NewsBot:
                 "title": item.get("title", "Breaking Crypto News"),
                 "source": item.get("domain") or "CryptoPanic",
                 "url": item.get("url") or "",
-                "timestamp": item.get("published_at") or datetime.now(timezone.utc).isoformat(),
+                "timestamp": item.get("published_at") or datetime.now(UTC).isoformat(),
             }
             self.recent_news.insert(0, news_obj)
             added.append(news_obj)
@@ -128,7 +130,7 @@ class NewsBot:
                 "title": title,
                 "source": "Crypto RSS Live",
                 "url": link,
-                "timestamp": (pub_el.text.strip() if pub_el is not None and pub_el.text else datetime.now(timezone.utc).isoformat()),
+                "timestamp": (pub_el.text.strip() if pub_el is not None and pub_el.text else datetime.now(UTC).isoformat()),
             }
             self.recent_news.insert(0, news_obj)
             added.append(news_obj)
@@ -136,7 +138,7 @@ class NewsBot:
         self.recent_news = self.recent_news[:30]
         return added
 
-    def evaluate_whale_activity(self, token: dict[str, Any]) -> Optional[dict[str, Any]]:
+    def evaluate_whale_activity(self, token: dict[str, Any]) -> dict[str, Any] | None:
         """
         Detects sudden volume spikes and generates a 'WHALE BUY' alert.
         Triggers when:
@@ -171,7 +173,7 @@ class NewsBot:
         if mint:
             self._seen_whale_keys[mint] = now
 
-        amount_usd = int(round(volume_5m))
+        amount_usd = round(volume_5m)
         tts_text = (
             f"Whale alert on {symbol}! "
             f"A massive buy order of {amount_usd} dollars just hit the pool."
@@ -195,7 +197,7 @@ class NewsBot:
                 f"5m: {'+' if change_5m >= 0 else ''}{change_5m:.1f}%"
             ),
             "tts_text": tts_text,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
         self.whale_alerts.insert(0, alert_obj)
         self.whale_alerts = self.whale_alerts[:30]
@@ -213,7 +215,7 @@ class NewsBot:
                     new_items = await self.fetch_latest_news(client)
                     for item in new_items[:5]:
                         await broadcast_cb(item)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     logger.error("Error in NewsBot loop: %s", exc)
                 await asyncio.sleep(settings.NEWS_INTERVAL_SEC)
 

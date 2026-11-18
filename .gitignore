@@ -21,6 +21,8 @@ __pycache__/
 *.sqlite3
 .pytest_cache/
 .coverage
+coverage.xml
+backend/coverage.xml
 htmlcov/
 
 # ==========================================================

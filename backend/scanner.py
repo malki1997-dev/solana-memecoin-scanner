@@ -1,8 +1,10 @@
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
-from typing import Any, Callable, Coroutine, Optional
+from collections.abc import Callable, Coroutine
+from datetime import UTC, datetime
+from typing import Any
+
 import httpx
 
 from config import settings
@@ -14,7 +16,7 @@ _ai_verdict_cache: dict[str, str] = {}
 
 
 def classify_rugcheck_summary(
-    summary_data: Optional[dict[str, Any]],
+    summary_data: dict[str, Any] | None,
     liquidity_usd: float = 0.0,
 ) -> dict[str, Any]:
     """
@@ -137,11 +139,11 @@ def build_fallback_ai_verdict(token_data: dict[str, Any]) -> str:
         )
     elif risk_level == "WARNING":
         sec_sentence = (
-            f"RugCheck flags a WARNING status; monitor holder concentration and pool depth closely before sizing in."
+            "RugCheck flags a WARNING status; monitor holder concentration and pool depth closely before sizing in."
         )
     else:
         sec_sentence = (
-            f"RugCheck triggers a high-risk DANGER alert; extreme caution is advised due to contract or liquidity vulnerabilities."
+            "RugCheck triggers a high-risk DANGER alert; extreme caution is advised due to contract or liquidity vulnerabilities."
         )
 
     return (
@@ -219,7 +221,7 @@ async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
                     if mint:
                         _ai_verdict_cache[mint] = cleaned
                     return cleaned
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Gemini AI verdict fallback triggered for %s: %s", symbol, exc)
 
     if mint:
@@ -230,8 +232,8 @@ async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
 def build_safe_gem_tts_text(token: dict[str, Any]) -> str:
     symbol = token.get("symbol", "Token")
     price_str = format_spoken_price(float(token.get("price_usd") or 0.0))
-    liq = int(round(float(token.get("liquidity_usd") or 0.0)))
-    vol_1h = int(round(float(token.get("volume_1h") or 0.0)))
+    liq = round(float(token.get("liquidity_usd") or 0.0))
+    vol_1h = round(float(token.get("volume_1h") or 0.0))
     ai_verdict = str(token.get("ai_verdict") or "").strip()
     base_text = (
         f"New safe gem detected: {symbol}, trading at {price_str} dollars, "
@@ -244,7 +246,7 @@ def build_safe_gem_tts_text(token: dict[str, Any]) -> str:
 def build_audit_tts_text(token: dict[str, Any]) -> str:
     symbol = token.get("symbol", "TOKEN")
     status = token.get("risk_level", "WARNING")
-    liq = int(round(float(token.get("liquidity_usd") or 0.0)))
+    liq = round(float(token.get("liquidity_usd") or 0.0))
     ai_verdict = str(token.get("ai_verdict") or "").strip()
     base_text = (
         f"Audit complete for {symbol}. "
@@ -265,8 +267,8 @@ class MemecoinScanner:
     def __init__(self, news_bot: NewsBot) -> None:
         self.news_bot = news_bot
         self.tokens: list[dict[str, Any]] = []
-        self.latest_safe_gem: Optional[dict[str, Any]] = None
-        self.latest_audit: Optional[dict[str, Any]] = None
+        self.latest_safe_gem: dict[str, Any] | None = None
+        self.latest_audit: dict[str, Any] | None = None
         self.stats = {
             "total_scanned": 0,
             "safe_count": 0,
@@ -344,12 +346,12 @@ class MemecoinScanner:
             return cached[1]
 
         url = f"{settings.RUGCHECK_BASE_URL}/v1/tokens/{mint}/report/summary"
-        summary_data: Optional[dict[str, Any]] = None
+        summary_data: dict[str, Any] | None = None
         try:
             resp = await client.get(url, timeout=6.0)
             if resp.status_code == 200:
                 summary_data = resp.json()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("RugCheck fetch failed for %s: %s", mint, exc)
 
         result = classify_rugcheck_summary(summary_data, liquidity_usd=liquidity_usd)
@@ -383,7 +385,7 @@ class MemecoinScanner:
         mint: str,
         pair: dict[str, Any],
         rug_info: dict[str, Any],
-        profile: Optional[dict[str, Any]] = None,
+        profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         base = pair.get("baseToken") or {}
         liq_obj = pair.get("liquidity") or {}
@@ -427,14 +429,14 @@ class MemecoinScanner:
             "risk_score": rug_info["risk_score"],
             "risk_reasons": rug_info["risk_reasons"],
             "lp_locked_pct": rug_info["lp_locked_pct"],
-            "scanned_at": datetime.now(timezone.utc).isoformat(),
+            "scanned_at": datetime.now(UTC).isoformat(),
         }
         token_dict["ai_verdict"] = _ai_verdict_cache.get(mint) or build_fallback_ai_verdict(token_dict)
         return token_dict
 
     async def scan_once(
         self,
-        client: Optional[httpx.AsyncClient] = None,
+        client: httpx.AsyncClient | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         """
         Executes a single scan cycle:
@@ -534,7 +536,7 @@ class MemecoinScanner:
                 else:
                     self.latest_safe_gem = self.tokens[0]
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Scan cycle error: %s", exc)
         finally:
             if close_client:
@@ -549,7 +551,7 @@ class MemecoinScanner:
     async def audit_token_on_demand(
         self,
         token_address: str,
-        client: Optional[httpx.AsyncClient] = None,
+        client: httpx.AsyncClient | None = None,
     ) -> dict[str, Any]:
         """
         On-demand audit for `POST /api/check/{token_address}` (`!check` command).
@@ -595,7 +597,7 @@ class MemecoinScanner:
                     "risk_score": rug_info["risk_score"],
                     "risk_reasons": rug_info["risk_reasons"],
                     "lp_locked_pct": rug_info["lp_locked_pct"],
-                    "scanned_at": datetime.now(timezone.utc).isoformat(),
+                    "scanned_at": datetime.now(UTC).isoformat(),
                 }
 
             payload["is_manual_check"] = True
@@ -618,7 +620,7 @@ class MemecoinScanner:
                 result = await self.scan_once(client)
                 try:
                     await on_scan_result(result)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     logger.error("Error in on_scan_result callback: %s", exc)
                 await asyncio.sleep(settings.SCAN_INTERVAL_SEC)
 
