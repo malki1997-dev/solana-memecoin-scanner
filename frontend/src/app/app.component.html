@@ -358,23 +358,19 @@
           </div>
         </div>
 
-        <!-- AI Verdict, Live Viewer Q&A & Idle Engagement Strip -->
+        <!-- AI Verdict & Dedicated 15s AI Chat Reply Banner -->
         <div class="spotlight-ai-strip">
-          <div class="ai-verdict-box" [class.has-live-qa]="activeAiChatReply">
+          <div class="ai-verdict-box">
             <div class="ai-verdict-header">
               <div class="ai-title-left">
                 <span class="ai-verdict-title">AI ANALYST VERDICT</span>
-                <span class="ai-online-pill" *ngIf="!activeAiChatReply">
-                  <span class="ai-blink-dot"></span>
-                  <span>● AI ONLINE</span>
-                </span>
-                <span class="ai-qa-active-pill" *ngIf="activeAiChatReply as qa">
-                  💬 LIVE Q&amp;A • &#64;{{ qa.author }}
+                <span class="ai-chat-live-pill">
+                  ● AI CHAT LIVE — Type !ask &lt;question&gt; in chat
                 </span>
               </div>
 
-              <!-- Idle Rotating Prompt (every 30s) when no viewer question is active -->
-              <span class="ai-idle-prompt mono" *ngIf="!activeAiChatReply">
+              <!-- Idle Rotating Prompt (every 30s) -->
+              <span class="ai-idle-prompt mono">
                 {{ currentAiIdlePrompt }}
               </span>
 
@@ -383,18 +379,18 @@
               </span>
             </div>
 
-            <!-- Live Viewer Question & Short AI Reply -->
-            <div class="ai-live-qa-row" *ngIf="activeAiChatReply as qa; else idleVerdictBlock">
-              <span class="qa-question">Q: "{{ qa.question }}"</span>
-              <span class="qa-divider">➔</span>
-              <span class="qa-answer">{{ qa.answer }}</span>
-            </div>
+            <p class="ai-verdict-text">
+              {{ ft.ai_verdict || 'Analyzing on-chain liquidity depth, 5m order flow ratio, and contract risk profile...' }}
+            </p>
+          </div>
 
-            <ng-template #idleVerdictBlock>
-              <p class="ai-verdict-text">
-                {{ ft.ai_verdict || 'Analyzing on-chain liquidity depth, 5m order flow ratio, and contract risk profile...' }}
-              </p>
-            </ng-template>
+          <!-- Dedicated Temporary 15-Second "AI CHAT REPLY" Banner right below AI Analyst Verdict -->
+          <div class="ai-chat-reply-banner" *ngIf="activeAiChatReply as qa">
+            <span class="ai-reply-badge">AI CHAT REPLY</span>
+            <span class="ai-reply-user mono">&#64;{{ qa.author }}:</span>
+            <span class="ai-reply-question">"{{ qa.question }}"</span>
+            <span class="ai-reply-arrow">➔</span>
+            <span class="ai-reply-answer">{{ qa.answer }}</span>
           </div>
         </div>
 
@@ -422,10 +418,10 @@
     </section>
   </main>
 
-  <!-- ================= EVERY 2-MINUTE AI ENGAGEMENT TOAST POPUP (10S DISPLAY, BOTTOM-RIGHT) ================= -->
+  <!-- ================= EVERY 2-MINUTE AI ENGAGEMENT TOAST POPUP (10S DISPLAY, TOP-CENTER BELOW NAVBAR) ================= -->
   <div
     class="ai-engagement-toast"
-    *ngIf="showAiToast && !showDonationPopup"
+    *ngIf="showAiToast"
     [class.toast-out]="aiToastClosing"
   >
     <span class="ai-toast-pulse"></span>

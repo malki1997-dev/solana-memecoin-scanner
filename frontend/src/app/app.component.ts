@@ -371,9 +371,6 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   private triggerAiEngagementToast(): void {
-    if (this.showDonationPopup) {
-      return;
-    }
     this.aiToastClosing = false;
     this.showAiToast = true;
 
@@ -641,7 +638,7 @@ export class AppComponent implements OnInit, OnDestroy {
           }
           this.aiChatReplyExpireTimer = setTimeout(() => {
             this.activeAiChatReply = null;
-          }, 22_000);
+          }, 15_000);
           this.playTtsAudio(msg.audio_url, msg.tts_text || msg.answer);
         }
         break;
