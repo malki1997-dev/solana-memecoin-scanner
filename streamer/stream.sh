@@ -66,6 +66,9 @@ chromium \
   --disable-infobars \
   --disable-notifications \
   --disable-translate \
+  --disk-cache-dir=/dev/null \
+  --disk-cache-size=1 \
+  --media-cache-size=1 \
   --no-first-run \
   "${FRONTEND_URL}" &
 CHROMIUM_PID=$!

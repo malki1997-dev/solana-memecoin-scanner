@@ -70,3 +70,25 @@ jobs:
 
       - name: Validate docker-compose.yml
         run: docker compose config -q
+
+  deploy-vps:
+    name: Deploy to Ubuntu VPS (Docker Compose Rebuild & Restart)
+    needs: [backend-ci, frontend-ci, docker-check]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy latest main to VPS via SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST || '79.72.26.188' }}
+          VPS_USER: ${{ secrets.VPS_USER || 'ubuntu' }}
+        run: |
+          if [ -z "$VPS_SSH_KEY" ]; then
+            echo "::warning::VPS_SSH_KEY secret is not configured in GitHub repository settings; skipping automated SSH deploy."
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          echo "$VPS_SSH_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -i ~/.ssh/id_rsa "${VPS_USER}@${VPS_HOST}" "cd ~/memcoins && git fetch origin main && git reset --hard origin/main && sudo docker compose up -d --build --force-recreate"

@@ -365,6 +365,10 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.aiToastIntervalTimer) {
       return;
     }
+    // Show initial toast 8 seconds after load so viewers/operators see it immediately, then every 2 minutes
+    setTimeout(() => {
+      this.triggerAiEngagementToast();
+    }, 8_000);
     this.aiToastIntervalTimer = setInterval(() => {
       this.triggerAiEngagementToast();
     }, AI_TOAST_INTERVAL_MS);
