@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+
 from config import settings
 from news_bot import NewsBot
 
@@ -74,16 +75,28 @@ def classify_rugcheck_summary(
         numeric_score = 500.0
 
     # RugCheck `score_normalised` is typically 0..100 or raw `score` can be 0..5000+
-    if "score_normalised" in summary_data and summary_data.get("score_normalised") is not None:
+    if (
+        "score_normalised" in summary_data
+        and summary_data.get("score_normalised") is not None
+    ):
         risk_score = max(0, min(100, int(numeric_score)))
     else:
         # Raw score: <= 500 is good, 500-2000 warning, >2000 danger
         risk_score = max(0, min(100, int(numeric_score / 30.0)))
 
     # Determine SAFE / WARNING / DANGER
-    if danger_count >= 2 or risk_score >= 70 or (liquidity_usd > 0 and liquidity_usd < 1500):
+    if (
+        danger_count >= 2
+        or risk_score >= 70
+        or (liquidity_usd > 0 and liquidity_usd < 1500)
+    ):
         risk_level = "DANGER"
-    elif danger_count == 1 or warn_count >= 2 or risk_score >= 35 or (liquidity_usd > 0 and liquidity_usd < 8000):
+    elif (
+        danger_count == 1
+        or warn_count >= 2
+        or risk_score >= 35
+        or (liquidity_usd > 0 and liquidity_usd < 8000)
+    ):
         risk_level = "WARNING"
     else:
         risk_level = "SAFE"
@@ -137,13 +150,9 @@ def build_fallback_ai_verdict(token_data: dict[str, Any]) -> str:
             f"supporting institutional-grade execution on Solana."
         )
     elif risk_level == "WARNING":
-        sec_sentence = (
-            "RugCheck flags a WARNING status; monitor holder concentration and pool depth closely before sizing in."
-        )
+        sec_sentence = "RugCheck flags a WARNING status; monitor holder concentration and pool depth closely before sizing in."
     else:
-        sec_sentence = (
-            "RugCheck triggers a high-risk DANGER alert; extreme caution is advised due to contract or liquidity vulnerabilities."
-        )
+        sec_sentence = "RugCheck triggers a high-risk DANGER alert; extreme caution is advised due to contract or liquidity vulnerabilities."
 
     return (
         f"${symbol} is showing ${vol_5m:,.0f} in 5-minute volume (${vol_1h:,.0f} 1h) against ${liq:,.0f} in liquidity with {flow_desc}. "
@@ -281,7 +290,9 @@ class MemecoinScanner:
         self._seen_mints: dict[str, float] = {}
         self._running = False
 
-    async def fetch_solana_latest_addresses(self, client: httpx.AsyncClient) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    async def fetch_solana_latest_addresses(
+        self, client: httpx.AsyncClient
+    ) -> tuple[list[str], dict[str, dict[str, Any]]]:
         """
         Calls `https://api.dexscreener.com/token-profiles/latest/v1`
         and extracts Solana token addresses + profile metadata (icon, description, links).
@@ -359,7 +370,9 @@ class MemecoinScanner:
         self._rugcheck_cache[mint] = (now, result)
         return result
 
-    def _select_best_pairs_by_mint(self, pairs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    def _select_best_pairs_by_mint(
+        self, pairs: list[dict[str, Any]]
+    ) -> dict[str, dict[str, Any]]:
         """
         Groups returned pairs by baseToken.address and picks the pair with highest USD liquidity.
         """
@@ -376,7 +389,9 @@ class MemecoinScanner:
             if existing is None:
                 best[mint] = pair
             else:
-                existing_liq = float((existing.get("liquidity") or {}).get("usd") or 0.0)
+                existing_liq = float(
+                    (existing.get("liquidity") or {}).get("usd") or 0.0
+                )
                 if liq > existing_liq:
                     best[mint] = pair
         return best
@@ -404,15 +419,15 @@ class MemecoinScanner:
         fdv = float(pair.get("fdv") or pair.get("marketCap") or 0.0)
 
         icon_url = (
-            info_obj.get("imageUrl")
-            or (profile.get("icon") if profile else None)
-            or ""
+            info_obj.get("imageUrl") or (profile.get("icon") if profile else None) or ""
         )
 
         token_dict = {
             "mint": mint,
             "symbol": str(base.get("symbol") or "SOLMEME").upper()[:14],
-            "name": str(base.get("name") or base.get("symbol") or "Solana Memecoin")[:36],
+            "name": str(base.get("name") or base.get("symbol") or "Solana Memecoin")[
+                :36
+            ],
             "pair_address": str(pair.get("pairAddress") or ""),
             "dex_id": str(pair.get("dexId") or "raydium"),
             "price_usd": price_usd,
@@ -432,7 +447,9 @@ class MemecoinScanner:
             "lp_locked_pct": rug_info["lp_locked_pct"],
             "scanned_at": datetime.now(UTC).isoformat(),
         }
-        token_dict["ai_verdict"] = _ai_verdict_cache.get(mint) or build_fallback_ai_verdict(token_dict)
+        token_dict["ai_verdict"] = _ai_verdict_cache.get(
+            mint
+        ) or build_fallback_ai_verdict(token_dict)
         return token_dict
 
     async def scan_once(
@@ -467,7 +484,9 @@ class MemecoinScanner:
                 self.fetch_rugcheck_summary(
                     client,
                     mint,
-                    liquidity_usd=float((best_pairs[mint].get("liquidity") or {}).get("usd") or 0.0),
+                    liquidity_usd=float(
+                        (best_pairs[mint].get("liquidity") or {}).get("usd") or 0.0
+                    ),
                 )
                 for mint in selected_mints
             ]
@@ -505,8 +524,13 @@ class MemecoinScanner:
                 if token_payload["risk_level"] == "SAFE" and (
                     is_first_seen or self.latest_safe_gem is None
                 ):
-                    if is_first_seen and float(token_payload.get("liquidity_usd") or 0.0) >= 5000.0:
-                        token_payload["ai_verdict"] = await generate_ai_verdict(token_payload)
+                    if (
+                        is_first_seen
+                        and float(token_payload.get("liquidity_usd") or 0.0) >= 5000.0
+                    ):
+                        token_payload["ai_verdict"] = await generate_ai_verdict(
+                            token_payload
+                        )
                     token_payload["tts_text"] = build_safe_gem_tts_text(token_payload)
                     self.latest_safe_gem = token_payload
                     if is_first_seen:
@@ -569,13 +593,21 @@ class MemecoinScanner:
             best_pairs = self._select_best_pairs_by_mint(pairs)
             pair = best_pairs.get(mint) or (pairs[0] if pairs else {})
 
-            liq_usd = float(((pair.get("liquidity") or {}).get("usd")) or 0.0) if pair else 0.0
+            liq_usd = (
+                float(((pair.get("liquidity") or {}).get("usd")) or 0.0)
+                if pair
+                else 0.0
+            )
             # Force fresh RugCheck check on manual !check
             self._rugcheck_cache.pop(mint, None)
-            rug_info = await self.fetch_rugcheck_summary(client, mint, liquidity_usd=liq_usd)
+            rug_info = await self.fetch_rugcheck_summary(
+                client, mint, liquidity_usd=liq_usd
+            )
 
             if pair:
-                payload = self._build_token_payload(mint=mint, pair=pair, rug_info=rug_info)
+                payload = self._build_token_payload(
+                    mint=mint, pair=pair, rug_info=rug_info
+                )
             else:
                 payload = {
                     "mint": mint,
@@ -615,7 +647,9 @@ class MemecoinScanner:
         on_scan_result: Callable[[dict[str, Any]], Coroutine[Any, Any, None]],
     ) -> None:
         self._running = True
-        logger.info("Starting MemecoinScanner loop (interval=%ss)", settings.SCAN_INTERVAL_SEC)
+        logger.info(
+            "Starting MemecoinScanner loop (interval=%ss)", settings.SCAN_INTERVAL_SEC
+        )
         async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
             while self._running:
                 result = await self.scan_once(client)

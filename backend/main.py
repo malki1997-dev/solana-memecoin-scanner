@@ -7,10 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import edge_tts
-from config import settings
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+
+from config import settings
 from news_bot import NewsBot
 from scanner import (
     MemecoinScanner,
@@ -34,12 +35,17 @@ class ConnectionManager:
     async def connect(self, websocket: WebSocket) -> None:
         await websocket.accept()
         self.active_connections.append(websocket)
-        logger.info("WebSocket client connected (%d active)", len(self.active_connections))
+        logger.info(
+            "WebSocket client connected (%d active)", len(self.active_connections)
+        )
 
     def disconnect(self, websocket: WebSocket) -> None:
         if websocket in self.active_connections:
             self.active_connections.remove(websocket)
-            logger.info("WebSocket client disconnected (%d active)", len(self.active_connections))
+            logger.info(
+                "WebSocket client disconnected (%d active)",
+                len(self.active_connections),
+            )
 
     async def broadcast(self, message: dict[str, Any]) -> None:
         if not self.active_connections:
@@ -121,10 +127,14 @@ async def handle_scan_cycle_result(result: dict[str, list[dict[str, Any]]]) -> N
     # 2. For each new SAFE gem, generate TTS and broadcast SAFE_GEM focus update
     for gem in new_safe_gems[:2]:
         gem_payload = dict(gem)
-        if float(gem_payload.get("liquidity_usd") or 0.0) >= 5000.0 and not gem_payload.get("ai_verdict"):
+        if float(
+            gem_payload.get("liquidity_usd") or 0.0
+        ) >= 5000.0 and not gem_payload.get("ai_verdict"):
             gem_payload["ai_verdict"] = await generate_ai_verdict(gem_payload)
         tts_text = build_safe_gem_tts_text(gem_payload)
-        audio_path = await generate_tts_audio(tts_text, prefix=f"safe_{gem.get('symbol', 'gem').lower()}")
+        audio_path = await generate_tts_audio(
+            tts_text, prefix=f"safe_{gem.get('symbol', 'gem').lower()}"
+        )
         gem_payload["tts_text"] = tts_text
         gem_payload["audio_url"] = audio_path
         await ws_manager.broadcast(
@@ -141,7 +151,9 @@ async def handle_scan_cycle_result(result: dict[str, list[dict[str, Any]]]) -> N
     # 3. Broadcast any WHALE BUY alerts with TTS audio commentary
     for alert in whale_alerts:
         tts_text = build_whale_alert_tts_text(alert)
-        audio_path = await generate_tts_audio(tts_text, prefix=f"whale_{alert.get('symbol', 'sol').lower()}")
+        audio_path = await generate_tts_audio(
+            tts_text, prefix=f"whale_{alert.get('symbol', 'sol').lower()}"
+        )
         alert_payload = dict(alert)
         alert_payload["tts_text"] = tts_text
         alert_payload["audio_url"] = audio_path
@@ -219,7 +231,9 @@ async def health_check() -> dict[str, Any]:
 async def get_initial_state() -> dict[str, Any]:
     return {
         "tokens": scanner.tokens,
-        "focus_token": scanner.latest_audit or scanner.latest_safe_gem or (scanner.tokens[0] if scanner.tokens else None),
+        "focus_token": scanner.latest_audit
+        or scanner.latest_safe_gem
+        or (scanner.tokens[0] if scanner.tokens else None),
         "latest_safe_gem": scanner.latest_safe_gem,
         "latest_audit": scanner.latest_audit,
         "news": news_bot.recent_news[:15],
@@ -285,7 +299,9 @@ async def websocket_live(websocket: WebSocket) -> None:
             {
                 "type": "INITIAL_STATE",
                 "tokens": scanner.tokens,
-                "focus_token": scanner.latest_audit or scanner.latest_safe_gem or (scanner.tokens[0] if scanner.tokens else None),
+                "focus_token": scanner.latest_audit
+                or scanner.latest_safe_gem
+                or (scanner.tokens[0] if scanner.tokens else None),
                 "news": news_bot.recent_news[:15],
                 "whale_alerts": news_bot.whale_alerts[:15],
                 "stats": scanner.stats,
@@ -300,7 +316,9 @@ async def websocket_live(websocket: WebSocket) -> None:
                 if len(mint) >= 20:
                     await check_token_endpoint(mint)
             elif isinstance(data, dict) and data.get("action") == "ping":
-                await websocket.send_json({"type": "PONG", "timestamp": datetime.now(UTC).isoformat()})
+                await websocket.send_json(
+                    {"type": "PONG", "timestamp": datetime.now(UTC).isoformat()}
+                )
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket)
     except Exception:  # noqa: BLE001

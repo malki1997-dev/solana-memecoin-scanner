@@ -13,7 +13,9 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 class Settings:
     BACKEND_HOST: str = os.getenv("BACKEND_HOST", "0.0.0.0")
     BACKEND_PORT: int = int(os.getenv("BACKEND_PORT", "8000"))
-    PUBLIC_BACKEND_URL: str = os.getenv("PUBLIC_BACKEND_URL", "http://localhost:8000").rstrip("/")
+    PUBLIC_BACKEND_URL: str = os.getenv(
+        "PUBLIC_BACKEND_URL", "http://localhost:8000"
+    ).rstrip("/")
     CORS_ORIGINS: ClassVar[list[str]] = [
         o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()
     ]

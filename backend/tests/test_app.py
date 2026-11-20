@@ -1,11 +1,12 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-import main
 import pytest
+from fastapi.testclient import TestClient
+
+import main
 import scanner as scanner_module
 from config import settings
-from fastapi.testclient import TestClient
 from main import app, news_bot, scanner
 from scanner import (
     build_audit_tts_text,
@@ -48,7 +49,9 @@ def test_rugcheck_risk_evaluation_and_token_filtering():
     assert safe_res["risk_level"] == "SAFE"
     assert safe_res["risk_score"] == 10
     assert safe_res["lp_locked_pct"] == 99.0
-    assert any("No critical contract risk detected" in r for r in safe_res["risk_reasons"])
+    assert any(
+        "No critical contract risk detected" in r for r in safe_res["risk_reasons"]
+    )
 
     warning_summary = {
         "score_normalised": 42,
@@ -79,7 +82,11 @@ def test_rugcheck_risk_evaluation_and_token_filtering():
     # Token pair filtering by highest liquidity
     pairs = [
         {
-            "baseToken": {"address": "Mint111111111111111111111111111", "symbol": "ALPHA", "name": "Alpha Coin"},
+            "baseToken": {
+                "address": "Mint111111111111111111111111111",
+                "symbol": "ALPHA",
+                "name": "Alpha Coin",
+            },
             "pairAddress": "PairLow",
             "liquidity": {"usd": 4500},
             "volume": {"m5": 1200, "h1": 5000},
@@ -87,7 +94,11 @@ def test_rugcheck_risk_evaluation_and_token_filtering():
             "priceUsd": "0.00045",
         },
         {
-            "baseToken": {"address": "Mint111111111111111111111111111", "symbol": "ALPHA", "name": "Alpha Coin"},
+            "baseToken": {
+                "address": "Mint111111111111111111111111111",
+                "symbol": "ALPHA",
+                "name": "Alpha Coin",
+            },
             "pairAddress": "PairHigh",
             "liquidity": {"usd": 38000},
             "volume": {"m5": 29000, "h1": 85000},
@@ -170,7 +181,9 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
     }
     with (
         patch.object(settings, "GEMINI_API_KEY", "fake_test_key"),
-        patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_response) as mock_post,
+        patch(
+            "httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_response
+        ) as mock_post,
     ):
         verdict_ok = await generate_ai_verdict(sample_token_ok)
         assert "Strong institutional momentum on SOLAI" in verdict_ok
@@ -184,10 +197,20 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
 async def test_scan_once_and_check_with_mocks():
     """d) Full scan cycle and !check endpoint using mocks (zero real network calls)."""
     fake_mint = "MockMint111111111111111111111111111111111111"
-    fake_profiles = [{"chainId": "solana", "tokenAddress": fake_mint, "icon": "https://example.com/icon.png"}]
+    fake_profiles = [
+        {
+            "chainId": "solana",
+            "tokenAddress": fake_mint,
+            "icon": "https://example.com/icon.png",
+        }
+    ]
     fake_pairs = [
         {
-            "baseToken": {"address": fake_mint, "symbol": "MOCKSOL", "name": "Mock Solana Gem"},
+            "baseToken": {
+                "address": fake_mint,
+                "symbol": "MOCKSOL",
+                "name": "Mock Solana Gem",
+            },
             "pairAddress": "PairMock11111111111111111",
             "dexId": "raydium",
             "priceUsd": "0.0125",
@@ -198,14 +221,44 @@ async def test_scan_once_and_check_with_mocks():
             "fdv": 950000.0,
         }
     ]
-    fake_rug = {"risk_level": "SAFE", "risk_score": 10, "risk_reasons": ["✅ No critical contract risk detected"], "lp_locked_pct": 99.0}
+    fake_rug = {
+        "risk_level": "SAFE",
+        "risk_score": 10,
+        "risk_reasons": ["✅ No critical contract risk detected"],
+        "lp_locked_pct": 99.0,
+    }
 
     with (
-        patch.object(scanner, "fetch_solana_latest_addresses", new_callable=AsyncMock, return_value=([fake_mint], {fake_mint: fake_profiles[0]})),
-        patch.object(scanner, "fetch_tokens_market_data", new_callable=AsyncMock, return_value=fake_pairs),
-        patch.object(scanner, "fetch_rugcheck_summary", new_callable=AsyncMock, return_value=fake_rug),
-        patch.object(scanner_module, "generate_ai_verdict", new_callable=AsyncMock, return_value="Mocked Bloomberg AI verdict."),
-        patch.object(main, "generate_tts_audio", new_callable=AsyncMock, return_value="/api/audio/mock_gem.mp3"),
+        patch.object(
+            scanner,
+            "fetch_solana_latest_addresses",
+            new_callable=AsyncMock,
+            return_value=([fake_mint], {fake_mint: fake_profiles[0]}),
+        ),
+        patch.object(
+            scanner,
+            "fetch_tokens_market_data",
+            new_callable=AsyncMock,
+            return_value=fake_pairs,
+        ),
+        patch.object(
+            scanner,
+            "fetch_rugcheck_summary",
+            new_callable=AsyncMock,
+            return_value=fake_rug,
+        ),
+        patch.object(
+            scanner_module,
+            "generate_ai_verdict",
+            new_callable=AsyncMock,
+            return_value="Mocked Bloomberg AI verdict.",
+        ),
+        patch.object(
+            main,
+            "generate_tts_audio",
+            new_callable=AsyncMock,
+            return_value="/api/audio/mock_gem.mp3",
+        ),
     ):
         scanner._seen_mints.clear()
         news_bot._seen_whale_keys.clear()
@@ -213,7 +266,9 @@ async def test_scan_once_and_check_with_mocks():
         assert len(result["tokens"]) == 1
         assert result["tokens"][0]["symbol"] == "MOCKSOL"
         assert result["tokens"][0]["ai_verdict"] == "Mocked Bloomberg AI verdict."
-        assert "New safe gem detected: MOCKSOL" in build_safe_gem_tts_text(result["tokens"][0])
+        assert "New safe gem detected: MOCKSOL" in build_safe_gem_tts_text(
+            result["tokens"][0]
+        )
         assert "Audit complete for MOCKSOL" in build_audit_tts_text(result["tokens"][0])
         assert format_spoken_price(0.000042) == "0.000042"
         assert build_fallback_ai_verdict(result["tokens"][0]) != ""
@@ -227,7 +282,9 @@ def test_youtube_chat_command_parsing_and_cooldown():
     assert parse_check_command(f"  !CHECK   {valid_mint}  please audit ") == valid_mint
     assert parse_check_command("hello stream!") is None
     assert parse_check_command("!check short_invalid") is None
-    assert parse_check_command("!check 0OIlInvalidBase58Characters1111111111111") is None
+    assert (
+        parse_check_command("!check 0OIlInvalidBase58Characters1111111111111") is None
+    )
 
     listener = YouTubeChatListener(cooldown_sec=20.0)
     first = listener.process_chat_message(f"!check {valid_mint}", "@CryptoWhale99")

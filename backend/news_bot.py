@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+
 from config import settings
 
 logger = logging.getLogger("memecoin.news_bot")
@@ -25,7 +26,9 @@ class NewsBot:
         self._seen_whale_keys: dict[str, float] = {}
         self._running: bool = False
 
-    async def fetch_latest_news(self, client: httpx.AsyncClient | None = None) -> list[dict[str, Any]]:
+    async def fetch_latest_news(
+        self, client: httpx.AsyncClient | None = None
+    ) -> list[dict[str, Any]]:
         """
         Attempts CryptoPanic API first if API key is set, otherwise uses RSS fallback.
         """
@@ -62,7 +65,9 @@ class NewsBot:
 
         return new_items
 
-    async def _fetch_cryptopanic(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    async def _fetch_cryptopanic(
+        self, client: httpx.AsyncClient
+    ) -> list[dict[str, Any]]:
         params = {
             "auth_token": settings.CRYPTOPANIC_API_KEY,
             "public": "true",
@@ -95,7 +100,9 @@ class NewsBot:
         self.recent_news = self.recent_news[:30]
         return added
 
-    async def _fetch_rss_fallback(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    async def _fetch_rss_fallback(
+        self, client: httpx.AsyncClient
+    ) -> list[dict[str, Any]]:
         headers = {"User-Agent": "Mozilla/5.0 (compatible; MemecoinScanner/1.0)"}
         resp = await client.get(settings.RSS_FALLBACK_URL, headers=headers)
         resp.raise_for_status()
@@ -103,7 +110,9 @@ class NewsBot:
         added: list[dict[str, Any]] = []
 
         channel = root.find("channel")
-        items = channel.findall("item") if channel is not None else root.findall(".//item")
+        items = (
+            channel.findall("item") if channel is not None else root.findall(".//item")
+        )
 
         for item in items[:8]:
             title_el = item.find("title")
@@ -115,8 +124,12 @@ class NewsBot:
             if not title:
                 continue
             link = (link_el.text or "").strip() if link_el is not None else ""
-            guid = (guid_el.text or link or title[:40]).strip() if guid_el is not None else (link or title[:40])
-            news_id = f"rss-{ abs(hash(guid)) }"
+            guid = (
+                (guid_el.text or link or title[:40]).strip()
+                if guid_el is not None
+                else (link or title[:40])
+            )
+            news_id = f"rss-{abs(hash(guid))}"
 
             if news_id in self._seen_news_ids:
                 continue
@@ -129,7 +142,11 @@ class NewsBot:
                 "title": title,
                 "source": "Crypto RSS Live",
                 "url": link,
-                "timestamp": (pub_el.text.strip() if pub_el is not None and pub_el.text else datetime.now(UTC).isoformat()),
+                "timestamp": (
+                    pub_el.text.strip()
+                    if pub_el is not None and pub_el.text
+                    else datetime.now(UTC).isoformat()
+                ),
             }
             self.recent_news.insert(0, news_obj)
             added.append(news_obj)

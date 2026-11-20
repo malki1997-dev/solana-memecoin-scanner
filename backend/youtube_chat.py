@@ -44,12 +44,16 @@ class YouTubeChatListener:
 
     def __init__(self, cooldown_sec: float | None = None) -> None:
         self.cooldown_sec: float = float(
-            cooldown_sec if cooldown_sec is not None else settings.YOUTUBE_CHECK_COOLDOWN_SEC
+            cooldown_sec
+            if cooldown_sec is not None
+            else settings.YOUTUBE_CHECK_COOLDOWN_SEC
         )
         self._last_accepted_ts: float = 0.0
         self._running: bool = False
 
-    def process_chat_message(self, message: str, author_name: str) -> tuple[str, str] | None:
+    def process_chat_message(
+        self, message: str, author_name: str
+    ) -> tuple[str, str] | None:
         """
         Validates a chat message against the `!check <mint>` pattern and enforces
         the anti-spam cooldown. Returns `(mint_address, clean_author)` when accepted.
@@ -58,9 +62,14 @@ class YouTubeChatListener:
         if not mint:
             return None
 
-        clean_author = (author_name or "YouTubeViewer").strip().lstrip("@") or "YouTubeViewer"
+        clean_author = (author_name or "YouTubeViewer").strip().lstrip(
+            "@"
+        ) or "YouTubeViewer"
         now = time.time()
-        if self._last_accepted_ts > 0.0 and (now - self._last_accepted_ts) < self.cooldown_sec:
+        if (
+            self._last_accepted_ts > 0.0
+            and (now - self._last_accepted_ts) < self.cooldown_sec
+        ):
             remaining = round(self.cooldown_sec - (now - self._last_accepted_ts), 1)
             logger.info(
                 "Cooldown active (%ss left): ignoring !check %s from @%s",
