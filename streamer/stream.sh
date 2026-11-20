@@ -23,7 +23,7 @@ rm -f /run/dbus/pid
 dbus-daemon --system --fork 2>/dev/null || true
 
 # ------------------------------------------------------------------------------
-# 1. Start PulseAudio virtual null-sink to capture Chromium audio (Edge-TTS + BGM)
+# 1. Start PulseAudio virtual null-sink to capture Chromium audio (Edge-TTS + Alert Beeps)
 # ------------------------------------------------------------------------------
 rm -rf /tmp/pulse-* /var/run/pulse/* /root/.config/pulse 2>/dev/null || true
 unset PULSE_SERVER

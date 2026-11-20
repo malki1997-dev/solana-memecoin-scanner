@@ -61,16 +61,6 @@
         <span>{{ audioEnabled ? 'AUDIO & TTS ACTIVE' : 'ENABLE AUDIO' }}</span>
       </button>
 
-      <button
-        type="button"
-        class="btn-bg-music"
-        [class.active]="bgMusicEnabled && audioEnabled"
-        (click)="toggleBgMusic()"
-      >
-        <span class="music-icon">{{ bgMusicEnabled ? '🎵' : '🔕' }}</span>
-        <span>BG MUSIC: {{ bgMusicEnabled ? 'ON' : 'OFF' }}</span>
-      </button>
-
       <div class="clock-badge">{{ currentTimeStr }}</div>
     </div>
   </header>

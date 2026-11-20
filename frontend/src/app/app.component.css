@@ -218,30 +218,6 @@
   box-shadow: 0 0 14px rgba(16, 185, 129, 0.3);
 }
 
-.btn-bg-music {
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(15, 23, 42, 0.85);
-  color: #94a3b8;
-  font-weight: 800;
-  font-size: 11px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  white-space: nowrap;
-}
-
-.btn-bg-music.active {
-  border-color: #38bdf8;
-  background: rgba(56, 189, 248, 0.18);
-  color: #38bdf8;
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
-}
-
 .clock-badge {
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;

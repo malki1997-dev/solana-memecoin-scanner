@@ -131,7 +131,6 @@ export class AppComponent implements OnInit, OnDestroy {
 
   wsConnected = false;
   audioEnabled = false;
-  bgMusicEnabled = true;
   isChecking = false;
   manualMintInput = '';
   qrCodeDataUrl = '';
@@ -141,11 +140,6 @@ export class AppComponent implements OnInit, OnDestroy {
 
   readonly chatCommandExample = environment.chatCommandExample;
   readonly affiliateRefCode = environment.affiliateRefCode;
-
-  // Royalty-free 24/7 Lo-Fi / Chillhop stream & Audio Ducking levels
-  readonly bgMusicStreamUrl = 'https://streams.ilovemusic.de/iloveradio17.mp3';
-  readonly BG_MUSIC_NORMAL_VOL = 0.20;
-  readonly BG_MUSIC_DUCKED_VOL = 0.03;
 
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -159,20 +153,12 @@ export class AppComponent implements OnInit, OnDestroy {
   private aiToastCloseAnimTimer: ReturnType<typeof setTimeout> | null = null;
   private aiChatReplyExpireTimer: ReturnType<typeof setTimeout> | null = null;
   private ttsDelayTimer: ReturnType<typeof setTimeout> | null = null;
-  private duckFadeTimer: ReturnType<typeof setInterval> | null = null;
-  private duckWatchdogTimer: ReturnType<typeof setInterval> | null = null;
-  private bgSynthLoopTimer: ReturnType<typeof setInterval> | null = null;
 
   private audioCtx: AudioContext | null = null;
   private currentAudio: HTMLAudioElement | null = null;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private activeVoiceSessionId = 0;
-  private bgMusicAudio: HTMLAudioElement | null = null;
-  private bgSynthMasterGain: GainNode | null = null;
-  private bgFallbackActive = false;
-  private currentBgVolume = 0.20;
   private isSpeakingTts = false;
-  private chordStep = 0;
 
   constructor(private readonly sanitizer: DomSanitizer) {}
 
@@ -211,9 +197,6 @@ export class AppComponent implements OnInit, OnDestroy {
     if (typeof window !== 'undefined' && window.location.search.includes('autoplay=1') && !this.audioEnabled) {
       this.audioEnabled = true;
       this.ensureAudioContext();
-      if (this.bgMusicEnabled) {
-        this.startBackgroundMusic();
-      }
     }
   }
 
@@ -229,8 +212,7 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.aiToastCloseAnimTimer) clearTimeout(this.aiToastCloseAnimTimer);
     if (this.aiChatReplyExpireTimer) clearTimeout(this.aiChatReplyExpireTimer);
     if (this.ttsDelayTimer) clearTimeout(this.ttsDelayTimer);
-    if (this.duckWatchdogTimer) clearInterval(this.duckWatchdogTimer);
-    this.stopBackgroundMusic();
+    this.cancelActiveVoicePlayback();
     if (this.ws) {
       this.ws.close();
     }
@@ -421,7 +403,6 @@ export class AppComponent implements OnInit, OnDestroy {
           (!this.currentAudio || this.currentAudio.paused)
         ) {
           const sessionId = ++this.activeVoiceSessionId;
-          this.duckBackgroundMusic();
           this.speakWithBrowserFallback(reminderText, sessionId);
         }
       }, 3500);
@@ -429,7 +410,6 @@ export class AppComponent implements OnInit, OnDestroy {
     }
 
     const sessionId = ++this.activeVoiceSessionId;
-    this.duckBackgroundMusic();
     this.speakWithBrowserFallback(reminderText, sessionId);
   }
 
@@ -733,7 +713,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   // ============================================================================
-  // AUDIO, BACKGROUND MUSIC & DUCKING ENGINE
+  // AUDIO & EDGE-TTS VOICE ALERT ENGINE
   // ============================================================================
   private ensureAudioContext(): AudioContext | null {
     if (!this.audioCtx) {
@@ -753,9 +733,6 @@ export class AppComponent implements OnInit, OnDestroy {
     this.audioEnabled = !this.audioEnabled;
     if (this.audioEnabled) {
       this.ensureAudioContext();
-      if (this.bgMusicEnabled) {
-        this.startBackgroundMusic();
-      }
       this.playTtsAudio(
         null,
         'Audio system active. Live voice alerts for new SAFE Solana gems are now operational.'
@@ -763,7 +740,6 @@ export class AppComponent implements OnInit, OnDestroy {
     } else {
       this.cancelActiveVoicePlayback();
       this.isSpeakingTts = false;
-      this.stopBackgroundMusic();
     }
   }
 
@@ -791,213 +767,10 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  toggleBgMusic(): void {
-    this.bgMusicEnabled = !this.bgMusicEnabled;
-    if (this.bgMusicEnabled) {
-      if (!this.audioEnabled) {
-        this.audioEnabled = true;
-      }
-      this.ensureAudioContext();
-      this.startBackgroundMusic();
-    } else {
-      this.stopBackgroundMusic();
+  private markVoiceEnded(sessionId: number): void {
+    if (sessionId === this.activeVoiceSessionId) {
+      this.isSpeakingTts = false;
     }
-  }
-
-  private startBackgroundMusic(): void {
-    if (!this.audioEnabled || !this.bgMusicEnabled) {
-      return;
-    }
-
-    const targetVol = this.isSpeakingTts ? this.BG_MUSIC_DUCKED_VOL : this.BG_MUSIC_NORMAL_VOL;
-    this.currentBgVolume = targetVol;
-
-    if (!this.bgMusicAudio) {
-      this.bgMusicAudio = new Audio(this.bgMusicStreamUrl);
-      this.bgMusicAudio.loop = true;
-      this.bgMusicAudio.crossOrigin = 'anonymous';
-      this.bgMusicAudio.volume = targetVol;
-
-      this.bgMusicAudio.addEventListener('error', () => {
-        this.startWebAudioLoFiFallback();
-      });
-      this.bgMusicAudio.addEventListener('stalled', () => {
-        if (this.bgMusicAudio && this.bgMusicAudio.paused) {
-          this.startWebAudioLoFiFallback();
-        }
-      });
-    } else {
-      this.bgMusicAudio.volume = targetVol;
-    }
-
-    this.bgMusicAudio.play().then(() => {
-      this.stopWebAudioLoFiFallback();
-    }).catch(() => {
-      this.startWebAudioLoFiFallback();
-    });
-  }
-
-  private stopBackgroundMusic(): void {
-    if (this.duckFadeTimer) {
-      clearInterval(this.duckFadeTimer);
-      this.duckFadeTimer = null;
-    }
-    if (this.duckWatchdogTimer) {
-      clearInterval(this.duckWatchdogTimer);
-      this.duckWatchdogTimer = null;
-    }
-    if (this.bgMusicAudio) {
-      this.bgMusicAudio.pause();
-    }
-    this.stopWebAudioLoFiFallback();
-  }
-
-  private startWebAudioLoFiFallback(): void {
-    if (this.bgFallbackActive || !this.audioEnabled || !this.bgMusicEnabled) {
-      return;
-    }
-    const ctx = this.ensureAudioContext();
-    if (!ctx) return;
-
-    this.bgFallbackActive = true;
-    this.bgSynthMasterGain = ctx.createGain();
-    this.bgSynthMasterGain.gain.setValueAtTime(this.currentBgVolume, ctx.currentTime);
-    this.bgSynthMasterGain.connect(ctx.destination);
-
-    const chords: number[][] = [
-      [220.0, 261.63, 329.63, 392.0],  // Am7
-      [174.61, 220.0, 261.63, 329.63], // Fmaj7
-      [130.81, 196.0, 246.94, 329.63], // Cmaj7
-      [196.0, 246.94, 293.66, 392.0]   // G6
-    ];
-
-    const playChordPad = () => {
-      if (!this.bgFallbackActive || !this.audioCtx || !this.bgSynthMasterGain) return;
-      const now = this.audioCtx.currentTime;
-      const chord = chords[this.chordStep % chords.length];
-      this.chordStep++;
-
-      const filter = this.audioCtx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(420, now);
-      filter.connect(this.bgSynthMasterGain);
-
-      chord.forEach((freq) => {
-        if (!this.audioCtx) return;
-        const osc = this.audioCtx.createOscillator();
-        const voiceGain = this.audioCtx.createGain();
-
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, now);
-
-        voiceGain.gain.setValueAtTime(0.001, now);
-        voiceGain.gain.linearRampToValueAtTime(0.16, now + 0.8);
-        voiceGain.gain.setValueAtTime(0.16, now + 2.6);
-        voiceGain.gain.exponentialRampToValueAtTime(0.001, now + 3.9);
-
-        osc.connect(filter);
-        filter.connect(voiceGain);
-        voiceGain.connect(this.bgSynthMasterGain!);
-
-        osc.start(now);
-        osc.stop(now + 4.0);
-      });
-    };
-
-    playChordPad();
-    this.bgSynthLoopTimer = setInterval(playChordPad, 3800);
-  }
-
-  private stopWebAudioLoFiFallback(): void {
-    this.bgFallbackActive = false;
-    if (this.bgSynthLoopTimer) {
-      clearInterval(this.bgSynthLoopTimer);
-      this.bgSynthLoopTimer = null;
-    }
-    if (this.bgSynthMasterGain) {
-      try {
-        this.bgSynthMasterGain.disconnect();
-      } catch {
-        // Ignore disconnect errors
-      }
-      this.bgSynthMasterGain = null;
-    }
-  }
-
-  private applyBgMusicVolume(vol: number): void {
-    const clamped = Math.max(0, Math.min(1, vol));
-    this.currentBgVolume = clamped;
-    if (this.bgMusicAudio) {
-      this.bgMusicAudio.volume = clamped;
-    }
-    if (this.bgSynthMasterGain && this.audioCtx) {
-      this.bgSynthMasterGain.gain.setTargetAtTime(clamped, this.audioCtx.currentTime, 0.05);
-    }
-  }
-
-  duckBackgroundMusic(): void {
-    this.isSpeakingTts = true;
-    if (this.duckFadeTimer) {
-      clearInterval(this.duckFadeTimer);
-      this.duckFadeTimer = null;
-    }
-    this.applyBgMusicVolume(this.BG_MUSIC_DUCKED_VOL);
-
-    if (!this.duckWatchdogTimer) {
-      this.duckWatchdogTimer = setInterval(() => {
-        if (this.isSpeakingTts) {
-          if (this.bgMusicAudio && this.bgMusicAudio.volume > this.BG_MUSIC_DUCKED_VOL) {
-            this.bgMusicAudio.volume = this.BG_MUSIC_DUCKED_VOL;
-          }
-          if (this.bgSynthMasterGain && this.audioCtx) {
-            this.bgSynthMasterGain.gain.setTargetAtTime(this.BG_MUSIC_DUCKED_VOL, this.audioCtx.currentTime, 0.03);
-          }
-        }
-      }, 90);
-    }
-  }
-
-  restoreBackgroundMusicVolume(sessionId?: number): void {
-    if (sessionId !== undefined && sessionId !== this.activeVoiceSessionId) {
-      return;
-    }
-
-    const htmlAudioStillPlaying =
-      this.currentAudio !== null && !this.currentAudio.paused && !this.currentAudio.ended;
-    const webSpeechStillPlaying =
-      typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking;
-
-    if (htmlAudioStillPlaying || webSpeechStillPlaying) {
-      return;
-    }
-
-    this.isSpeakingTts = false;
-    if (this.duckWatchdogTimer) {
-      clearInterval(this.duckWatchdogTimer);
-      this.duckWatchdogTimer = null;
-    }
-    if (this.duckFadeTimer) {
-      clearInterval(this.duckFadeTimer);
-      this.duckFadeTimer = null;
-    }
-
-    this.duckFadeTimer = setInterval(() => {
-      if (this.isSpeakingTts) {
-        if (this.duckFadeTimer) {
-          clearInterval(this.duckFadeTimer);
-          this.duckFadeTimer = null;
-        }
-        return;
-      }
-
-      const nextVol = Math.min(this.BG_MUSIC_NORMAL_VOL, +(this.currentBgVolume + 0.01).toFixed(3));
-      this.applyBgMusicVolume(nextVol);
-
-      if (nextVol >= this.BG_MUSIC_NORMAL_VOL && this.duckFadeTimer) {
-        clearInterval(this.duckFadeTimer);
-        this.duckFadeTimer = null;
-      }
-    }, 45);
   }
 
   playPreTtsBeep(): number {
@@ -1062,16 +835,15 @@ export class AppComponent implements OnInit, OnDestroy {
   playTtsAudio(audioUrl?: string | null, fallbackText?: string): void {
     if (!this.audioEnabled) return;
 
-    // Detach callbacks & stop any previous voice session first so stale onend never unducks
     this.cancelActiveVoicePlayback();
 
     const sessionId = ++this.activeVoiceSessionId;
-    this.duckBackgroundMusic();
+    this.isSpeakingTts = true;
     const delayMs = this.playPreTtsBeep();
 
     this.ttsDelayTimer = setTimeout(() => {
       if (!this.audioEnabled || sessionId !== this.activeVoiceSessionId) {
-        this.restoreBackgroundMusicVolume(sessionId);
+        this.markVoiceEnded(sessionId);
         return;
       }
 
@@ -1082,21 +854,11 @@ export class AppComponent implements OnInit, OnDestroy {
           audio.volume = 1.0;
           this.currentAudio = audio;
 
-          audio.onplay = () => {
-            if (sessionId === this.activeVoiceSessionId) {
-              this.duckBackgroundMusic();
-            }
-          };
-          audio.onplaying = () => {
-            if (sessionId === this.activeVoiceSessionId) {
-              this.duckBackgroundMusic();
-            }
-          };
           audio.onended = () => {
             if (this.currentAudio === audio) {
               this.currentAudio = null;
             }
-            this.restoreBackgroundMusicVolume(sessionId);
+            this.markVoiceEnded(sessionId);
           };
           audio.onerror = () => {
             if (this.currentAudio === audio) {
@@ -1130,7 +892,7 @@ export class AppComponent implements OnInit, OnDestroy {
       typeof window === 'undefined' ||
       !('speechSynthesis' in window)
     ) {
-      this.restoreBackgroundMusicVolume(sessionId);
+      this.markVoiceEnded(sessionId);
       return;
     }
     try {
@@ -1142,7 +904,7 @@ export class AppComponent implements OnInit, OnDestroy {
       }
       window.speechSynthesis.cancel();
 
-      this.duckBackgroundMusic();
+      this.isSpeakingTts = true;
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'en-US';
       utterance.rate = 0.92;
@@ -1150,26 +912,21 @@ export class AppComponent implements OnInit, OnDestroy {
       utterance.volume = 1.0;
       this.activeUtterance = utterance;
 
-      utterance.onstart = () => {
-        if (sessionId === this.activeVoiceSessionId) {
-          this.duckBackgroundMusic();
-        }
-      };
       utterance.onend = () => {
         if (this.activeUtterance === utterance) {
           this.activeUtterance = null;
         }
-        this.restoreBackgroundMusicVolume(sessionId);
+        this.markVoiceEnded(sessionId);
       };
       utterance.onerror = () => {
         if (this.activeUtterance === utterance) {
           this.activeUtterance = null;
         }
-        this.restoreBackgroundMusicVolume(sessionId);
+        this.markVoiceEnded(sessionId);
       };
       window.speechSynthesis.speak(utterance);
     } catch {
-      this.restoreBackgroundMusicVolume(sessionId);
+      this.markVoiceEnded(sessionId);
     }
   }
 
