@@ -1,0 +1,4 @@
+src = [".", "backend"]
+
+[lint.isort]
+known-first-party = ["config", "main", "news_bot", "scanner", "youtube_chat"]

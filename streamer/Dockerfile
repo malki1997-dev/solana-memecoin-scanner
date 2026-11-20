@@ -1,0 +1,25 @@
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    DISPLAY=:99 \
+    PULSE_SERVER=unix:/tmp/pulse-socket
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    chromium \
+    xvfb \
+    pulseaudio \
+    ffmpeg \
+    ca-certificates \
+    curl \
+    dbus-x11 \
+    fonts-liberation \
+    fonts-noto-color-emoji \
+    procps \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY stream.sh /app/stream.sh
+RUN sed -i 's/\r$//' /app/stream.sh && chmod +x /app/stream.sh
+
+ENTRYPOINT ["/app/stream.sh"]

@@ -173,6 +173,15 @@ export class AppComponent implements OnInit, OnDestroy {
 
     this.fetchInitialState();
     this.connectWebSocket();
+
+    // Auto-enable audio when launched inside the 24/7 Docker Chromium streamer (?autoplay=1)
+    if (typeof window !== 'undefined' && window.location.search.includes('autoplay=1') && !this.audioEnabled) {
+      this.audioEnabled = true;
+      this.ensureAudioContext();
+      if (this.bgMusicEnabled) {
+        this.startBackgroundMusic();
+      }
+    }
   }
 
   ngOnDestroy(): void {

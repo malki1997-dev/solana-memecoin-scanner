@@ -50,3 +50,20 @@ services:
       - AFFILIATE_REF_CODE=${AFFILIATE_REF_CODE:-MEMESCAN247}
     ports:
       - "${FRONTEND_PORT:-4200}:80"
+
+  streamer:
+    build:
+      context: ./streamer
+      dockerfile: Dockerfile
+    container_name: memecoin-scanner-streamer
+    restart: unless-stopped
+    shm_size: "1gb"
+    depends_on:
+      - backend
+      - frontend
+    env_file:
+      - .env
+    environment:
+      - FRONTEND_URL=${FRONTEND_URL:-http://frontend:80/?autoplay=1}
+      - YOUTUBE_STREAM_KEY=${YOUTUBE_STREAM_KEY:-}
+      - YOUTUBE_RTMP_URL=${YOUTUBE_RTMP_URL:-rtmp://a.rtmp.youtube.com/live2}
