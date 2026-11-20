@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from config import settings
 
 logger = logging.getLogger("memecoin.news_bot")

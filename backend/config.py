@@ -36,6 +36,11 @@ class Settings:
     GEMINI_API_KEY: str = (
         "" if _raw_gemini_key in ("", "your_gemini_api_key_here") else _raw_gemini_key
     )
+    _raw_yt_id: str = os.getenv("YOUTUBE_VIDEO_ID", "").strip()
+    YOUTUBE_VIDEO_ID: str = (
+        "" if _raw_yt_id in ("", "your_youtube_video_id_here") else _raw_yt_id
+    )
+    YOUTUBE_CHECK_COOLDOWN_SEC: int = int(os.getenv("YOUTUBE_CHECK_COOLDOWN_SEC", "20"))
     RSS_FALLBACK_URL: str = os.getenv(
         "RSS_FALLBACK_URL", "https://cointelegraph.com/rss"
     )

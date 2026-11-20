@@ -1,8 +1,19 @@
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import * as QRCode from 'qrcode';
 import { environment } from '../environments/environment';
+
+// ============================================================================
+// STREAM TIMING & MONETIZATION CONFIGURATION CONSTANTS
+// ============================================================================
+// Adjust DONATION_POPUP_INTERVAL_MS and DONATION_POPUP_DURATION_MS here as needed
+export const DONATION_POPUP_INTERVAL_MS = 15 * 60 * 1000; // Every 15 minutes (900,000 ms)
+export const DONATION_POPUP_DURATION_MS = 60 * 1000;      // Stays visible for 1 minute (60,000 ms)
+export const SPOTLIGHT_ROTATION_INTERVAL_MS = 150_000;    // Auto-rotate spotlight every 2.5 minutes (150s)
+export const HIGH_AI_SCORE_OVERRIDE_THRESHOLD = 85;       // Immediately override spotlight for new gems >= 85
+export const AFFILIATE_QR_ROTATION_SEC = 30;              // Alternate affiliate QR code every 30 seconds
 
 export interface MemecoinToken {
   mint: string;
@@ -27,6 +38,8 @@ export interface MemecoinToken {
   lp_locked_pct: number;
   scanned_at: string;
   is_manual_check?: boolean;
+  requested_by?: string | null;
+  ai_score?: number;
   ai_verdict?: string;
   tts_text?: string;
   audio_url?: string | null;
@@ -48,9 +61,43 @@ export interface TickerItem {
   styleUrls: ['./app.component.css']
 })
 export class AppComponent implements OnInit, OnDestroy {
+  // Configurable Stream Constants exposed to template
+  readonly DONATION_POPUP_INTERVAL_MS = DONATION_POPUP_INTERVAL_MS;
+  readonly DONATION_POPUP_DURATION_MS = DONATION_POPUP_DURATION_MS;
+  readonly SPOTLIGHT_ROTATION_INTERVAL_MS = SPOTLIGHT_ROTATION_INTERVAL_MS;
+  readonly HIGH_AI_SCORE_OVERRIDE_THRESHOLD = HIGH_AI_SCORE_OVERRIDE_THRESHOLD;
+  readonly AFFILIATE_QR_ROTATION_SEC = AFFILIATE_QR_ROTATION_SEC;
+
+  readonly donationWalletAddress = '9aLuZQHaYEvY2DENe4pH5D6tYf926p8aY1Koc1PXKDo3';
+  readonly photonAffiliateUrl = 'https://photon-sol.tinyastro.io/@iklam97';
+  readonly trojanAffiliateUrl = 'https://t.me/solana_trojanbot?start=r-iklam_amine';
+  readonly donationGoalLabel = 'Server & AI Node Goal: 0.5 / 2.0 SOL';
+  readonly donationGoalProgressPct = 25; // 0.5 / 2.0 SOL = 25%
+  readonly affiliateCtaText = 'Trade These Gems Fast — Scan or Check Description & Pinned Chat';
+
+  // Automated 30-second rotating Affiliate QR Code state (Photon <-> Trojan)
+  activeAffiliatePlatform: 'PHOTON' | 'TROJAN' = 'PHOTON';
+  affiliateCountdownSec = AFFILIATE_QR_ROTATION_SEC;
+  activeAffiliateQrDataUrl = '';
+  private photonQrDataUrl = '';
+  private trojanQrDataUrl = '';
+
   tokens: MemecoinToken[] = [];
   focusToken: MemecoinToken | null = null;
   tickerItems: TickerItem[] = [];
+
+  // Sanitized DexScreener Embed URL for the Spotlight Candlestick Chart
+  spotlightChartUrl: SafeResourceUrl | null = null;
+  private currentChartMint = '';
+
+  // Auto-rotation state
+  rotationCountdownSec = Math.floor(SPOTLIGHT_ROTATION_INTERVAL_MS / 1000);
+  private rotationIndex = 0;
+  private knownMints = new Set<string>();
+
+  // Automated Donation Overlay Popup state
+  showDonationPopup = false;
+  donationQrDataUrl = '';
 
   stats = {
     total_scanned: 0,
@@ -75,43 +122,68 @@ export class AppComponent implements OnInit, OnDestroy {
 
   // Royalty-free 24/7 Lo-Fi / Chillhop stream & Audio Ducking levels
   readonly bgMusicStreamUrl = 'https://streams.ilovemusic.de/iloveradio17.mp3';
-  readonly BG_MUSIC_NORMAL_VOL = 0.18;
-  readonly BG_MUSIC_DUCKED_VOL = 0.04;
+  readonly BG_MUSIC_NORMAL_VOL = 0.20;
+  readonly BG_MUSIC_DUCKED_VOL = 0.03;
 
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private clockTimer: ReturnType<typeof setInterval> | null = null;
+  private spotlightRotationTimer: ReturnType<typeof setInterval> | null = null;
+  private donationIntervalTimer: ReturnType<typeof setInterval> | null = null;
+  private donationDismissTimer: ReturnType<typeof setTimeout> | null = null;
+  private donationVoiceDeferTimer: ReturnType<typeof setTimeout> | null = null;
   private ttsDelayTimer: ReturnType<typeof setTimeout> | null = null;
   private duckFadeTimer: ReturnType<typeof setInterval> | null = null;
+  private duckWatchdogTimer: ReturnType<typeof setInterval> | null = null;
   private bgSynthLoopTimer: ReturnType<typeof setInterval> | null = null;
 
   private audioCtx: AudioContext | null = null;
   private currentAudio: HTMLAudioElement | null = null;
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private activeVoiceSessionId = 0;
   private bgMusicAudio: HTMLAudioElement | null = null;
   private bgSynthMasterGain: GainNode | null = null;
   private bgFallbackActive = false;
-  private currentBgVolume = 0.18;
+  private currentBgVolume = 0.20;
   private isSpeakingTts = false;
   private chordStep = 0;
 
+  constructor(private readonly sanitizer: DomSanitizer) {}
+
   ngOnInit(): void {
     this.updateClock();
-    this.clockTimer = setInterval(() => this.updateClock(), 1000);
-    this.updateQrCode('So11111111111111111111111111111111111111112');
+    this.initRotatingAffiliateQrCodes();
+    this.generateDonationQrCode();
+    this.startSpotlightRotationTimer();
+    this.startDonationPopupTimer();
+
+    // Master 1-second tick for UTC clock, 2.5m spotlight countdown, and 30s affiliate QR rotation
+    // Initialized once in ngOnInit and never reset by WebSocket updates
+    this.clockTimer = setInterval(() => {
+      this.updateClock();
+      if (this.rotationCountdownSec > 0) {
+        this.rotationCountdownSec--;
+      }
+      if (this.affiliateCountdownSec > 1) {
+        this.affiliateCountdownSec--;
+      } else {
+        this.switchAffiliatePlatform();
+      }
+    }, 1000);
+
     this.fetchInitialState();
     this.connectWebSocket();
   }
 
   ngOnDestroy(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-    }
-    if (this.clockTimer) {
-      clearInterval(this.clockTimer);
-    }
-    if (this.ttsDelayTimer) {
-      clearTimeout(this.ttsDelayTimer);
-    }
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.clockTimer) clearInterval(this.clockTimer);
+    if (this.spotlightRotationTimer) clearInterval(this.spotlightRotationTimer);
+    if (this.donationIntervalTimer) clearInterval(this.donationIntervalTimer);
+    if (this.donationDismissTimer) clearTimeout(this.donationDismissTimer);
+    if (this.donationVoiceDeferTimer) clearTimeout(this.donationVoiceDeferTimer);
+    if (this.ttsDelayTimer) clearTimeout(this.ttsDelayTimer);
+    if (this.duckWatchdogTimer) clearInterval(this.duckWatchdogTimer);
     this.stopBackgroundMusic();
     if (this.ws) {
       this.ws.close();
@@ -123,6 +195,183 @@ export class AppComponent implements OnInit, OnDestroy {
     this.currentTimeStr = now.toISOString().replace('T', ' ').substring(0, 19) + ' UTC';
   }
 
+  // ============================================================================
+  // AI SCORE COMPUTATION & SPOTLIGHT AUTO-ROTATION (2.5 MINUTES + >= 85 OVERRIDE)
+  // ============================================================================
+  getAiScore(token: MemecoinToken | null | undefined): number {
+    if (!token) return 0;
+    if (typeof token.ai_score === 'number') {
+      return Math.max(1, Math.min(99, Math.round(token.ai_score)));
+    }
+    const baseSafety = Math.max(0, Math.min(100, 100 - Number(token.risk_score ?? 50)));
+    const liqBonus =
+      token.liquidity_usd >= 50_000 ? 8 : token.liquidity_usd >= 15_000 ? 5 : token.liquidity_usd >= 5_000 ? 2 : -8;
+    const flowBonus = token.buys_5m > token.sells_5m ? 4 : 0;
+    const statusCap = token.risk_level === 'SAFE' ? 98 : token.risk_level === 'WARNING' ? 79 : 45;
+    const raw = baseSafety + liqBonus + flowBonus;
+    if (token.risk_level === 'SAFE') {
+      return Math.max(82, Math.min(statusCap, Math.round(raw)));
+    }
+    return Math.max(5, Math.min(statusCap, Math.round(raw)));
+  }
+
+  private startSpotlightRotationTimer(): void {
+    if (this.spotlightRotationTimer) {
+      clearInterval(this.spotlightRotationTimer);
+    }
+    this.rotationCountdownSec = Math.floor(this.SPOTLIGHT_ROTATION_INTERVAL_MS / 1000);
+    this.spotlightRotationTimer = setInterval(() => {
+      this.rotateSpotlightToken();
+    }, this.SPOTLIGHT_ROTATION_INTERVAL_MS);
+  }
+
+  private resetSpotlightRotationTimer(): void {
+    this.startSpotlightRotationTimer();
+  }
+
+  private getTopSpotlightCandidates(): MemecoinToken[] {
+    if (!this.tokens.length) return [];
+    const scored = [...this.tokens].sort((a, b) => this.getAiScore(b) - this.getAiScore(a));
+    const safeOrHigh = scored.filter(t => t.risk_level === 'SAFE' || this.getAiScore(t) >= 70);
+    return (safeOrHigh.length > 0 ? safeOrHigh : scored).slice(0, 6);
+  }
+
+  private rotateSpotlightToken(): void {
+    const candidates = this.getTopSpotlightCandidates();
+    if (candidates.length === 0) return;
+
+    this.rotationIndex = (this.rotationIndex + 1) % candidates.length;
+    let nextToken = candidates[this.rotationIndex];
+    if (candidates.length > 1 && this.focusToken && nextToken.mint === this.focusToken.mint) {
+      this.rotationIndex = (this.rotationIndex + 1) % candidates.length;
+      nextToken = candidates[this.rotationIndex];
+    }
+    this.setFocusToken(nextToken, false, false);
+    this.rotationCountdownSec = Math.floor(this.SPOTLIGHT_ROTATION_INTERVAL_MS / 1000);
+  }
+
+  private evaluateIncomingTokensForSpotlightOverride(incomingTokens: MemecoinToken[]): void {
+    const isInitialSeed = this.knownMints.size === 0;
+    let bestOverrideCandidate: MemecoinToken | null = null;
+
+    for (const token of incomingTokens) {
+      const isNew = !this.knownMints.has(token.mint);
+      this.knownMints.add(token.mint);
+
+      if (!isInitialSeed && isNew && this.getAiScore(token) >= this.HIGH_AI_SCORE_OVERRIDE_THRESHOLD) {
+        if (!bestOverrideCandidate || this.getAiScore(token) > this.getAiScore(bestOverrideCandidate)) {
+          bestOverrideCandidate = token;
+        }
+      }
+    }
+
+    if (bestOverrideCandidate) {
+      this.setFocusToken(bestOverrideCandidate, true, true);
+    }
+  }
+
+  private updateSpotlightChartUrl(token: MemecoinToken): void {
+    const targetAddress = (token.pair_address || token.mint || '').trim();
+    if (!targetAddress || this.currentChartMint === targetAddress) {
+      return;
+    }
+    this.currentChartMint = targetAddress;
+    const rawEmbedUrl = `https://dexscreener.com/solana/${encodeURIComponent(targetAddress)}?embed=1&theme=dark&trades=1&info=0`;
+    this.spotlightChartUrl = this.sanitizer.bypassSecurityTrustResourceUrl(rawEmbedUrl);
+  }
+
+  // ============================================================================
+  // AUTOMATED 15-MINUTE DONATION POPUP (1-MINUTE DISPLAY) & SUBTLE VOICE REMINDER
+  // ============================================================================
+  private startDonationPopupTimer(): void {
+    // Guard so the 15-minute timer is initialized once in ngOnInit and never reset by updates
+    if (this.donationIntervalTimer) {
+      return;
+    }
+    this.donationIntervalTimer = setInterval(() => {
+      this.triggerDonationPopup();
+    }, this.DONATION_POPUP_INTERVAL_MS);
+  }
+
+  private triggerDonationPopup(): void {
+    this.showDonationPopup = true;
+
+    if (this.donationDismissTimer) {
+      clearTimeout(this.donationDismissTimer);
+    }
+    this.donationDismissTimer = setTimeout(() => {
+      this.showDonationPopup = false;
+      this.donationDismissTimer = null;
+    }, this.DONATION_POPUP_DURATION_MS);
+
+    this.speakDonationReminderSafely();
+  }
+
+  closeDonationPopup(): void {
+    this.showDonationPopup = false;
+    if (this.donationDismissTimer) {
+      clearTimeout(this.donationDismissTimer);
+      this.donationDismissTimer = null;
+    }
+  }
+
+  private speakDonationReminderSafely(): void {
+    if (!this.audioEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return;
+    }
+
+    const reminderText =
+      'Enjoying the live scanner? Support the server costs with a Solana tip using the QR code on screen.';
+
+    const isAlertCurrentlySpeaking =
+      this.isSpeakingTts ||
+      window.speechSynthesis.speaking ||
+      (this.currentAudio !== null && !this.currentAudio.paused);
+
+    if (isAlertCurrentlySpeaking) {
+      // Defer briefly so we never overlap with an active token voice alert
+      if (this.donationVoiceDeferTimer) {
+        clearTimeout(this.donationVoiceDeferTimer);
+      }
+      this.donationVoiceDeferTimer = setTimeout(() => {
+        if (
+          this.showDonationPopup &&
+          this.audioEnabled &&
+          !this.isSpeakingTts &&
+          !window.speechSynthesis.speaking &&
+          (!this.currentAudio || this.currentAudio.paused)
+        ) {
+          const sessionId = ++this.activeVoiceSessionId;
+          this.duckBackgroundMusic();
+          this.speakWithBrowserFallback(reminderText, sessionId);
+        }
+      }, 3500);
+      return;
+    }
+
+    const sessionId = ++this.activeVoiceSessionId;
+    this.duckBackgroundMusic();
+    this.speakWithBrowserFallback(reminderText, sessionId);
+  }
+
+  private async generateDonationQrCode(): Promise<void> {
+    try {
+      this.donationQrDataUrl = await QRCode.toDataURL(this.donationWalletAddress, {
+        width: 140,
+        margin: 1,
+        color: {
+          dark: '#06080f',
+          light: '#14f195'
+        }
+      });
+    } catch {
+      this.donationQrDataUrl = '';
+    }
+  }
+
+  // ============================================================================
+  // WEBSOCKET & API DATA STREAM
+  // ============================================================================
   async fetchInitialState(): Promise<void> {
     try {
       const resp = await fetch(`${environment.apiUrl}/api/state`);
@@ -176,16 +425,17 @@ export class AppComponent implements OnInit, OnDestroy {
 
   private applyStatePayload(data: any): void {
     if (Array.isArray(data.tokens) && data.tokens.length > 0) {
-      this.tokens = data.tokens.slice(0, 14);
+      this.tokens = data.tokens.slice(0, 12);
+      this.evaluateIncomingTokensForSpotlightOverride(this.tokens);
     }
     if (data.stats) {
       this.stats = { ...this.stats, ...data.stats };
     }
-    if (data.focus_token) {
-      this.setFocusToken(data.focus_token, false);
+    if (data.focus_token && !this.focusToken) {
+      this.setFocusToken(data.focus_token, false, false);
     } else if (!this.focusToken && this.tokens.length > 0) {
-      const firstSafe = this.tokens.find(t => t.risk_level === 'SAFE') || this.tokens[0];
-      this.setFocusToken(firstSafe, false);
+      const candidates = this.getTopSpotlightCandidates();
+      this.setFocusToken(candidates[0] || this.tokens[0], false, false);
     }
 
     const combined: TickerItem[] = [];
@@ -224,10 +474,20 @@ export class AppComponent implements OnInit, OnDestroy {
 
       case 'SCAN_UPDATE':
         if (Array.isArray(msg.tokens)) {
-          this.tokens = msg.tokens.slice(0, 14);
+          this.tokens = msg.tokens.slice(0, 12);
+          this.evaluateIncomingTokensForSpotlightOverride(this.tokens);
           if (!this.focusToken && this.tokens.length > 0) {
-            const safe = this.tokens.find(t => t.risk_level === 'SAFE') || this.tokens[0];
-            this.setFocusToken(safe, false);
+            const candidates = this.getTopSpotlightCandidates();
+            this.setFocusToken(candidates[0] || this.tokens[0], false, false);
+          } else if (this.focusToken) {
+            // Keep spotlight metrics fresh if updated in latest scan
+            const updatedFocus = this.tokens.find(t => t.mint === this.focusToken?.mint);
+            if (updatedFocus) {
+              this.focusToken = {
+                ...updatedFocus,
+                ai_verdict: updatedFocus.ai_verdict || this.focusToken.ai_verdict
+              };
+            }
           }
         }
         if (msg.stats) {
@@ -237,14 +497,22 @@ export class AppComponent implements OnInit, OnDestroy {
 
       case 'SAFE_GEM':
         if (msg.token) {
-          this.setFocusToken(msg.token, true);
+          this.knownMints.add(msg.token.mint);
+          const score = this.getAiScore(msg.token);
+          if (score >= this.HIGH_AI_SCORE_OVERRIDE_THRESHOLD || !this.focusToken) {
+            this.setFocusToken(msg.token, true, true);
+          }
           this.playTtsAudio(msg.audio_url || msg.token.audio_url, msg.tts_text || msg.token.tts_text);
         }
         break;
 
       case 'TOKEN_AUDIT':
         if (msg.token) {
-          this.setFocusToken(msg.token, true);
+          if (msg.requested_by && !msg.token.requested_by) {
+            msg.token.requested_by = msg.requested_by;
+          }
+          this.knownMints.add(msg.token.mint);
+          this.setFocusToken(msg.token, true, true);
           this.playTtsAudio(msg.audio_url || msg.token.audio_url, msg.tts_text || msg.token.tts_text);
         }
         break;
@@ -284,16 +552,19 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  setFocusToken(token: MemecoinToken, highlight: boolean): void {
+  setFocusToken(token: MemecoinToken, highlight: boolean, resetTimer = false): void {
     this.focusToken = token;
-    this.updateQrCode(token.mint);
+    this.updateSpotlightChartUrl(token);
+    if (resetTimer) {
+      this.resetSpotlightRotationTimer();
+    }
     if (highlight && token.tts_text) {
       this.lastAudioBanner = token.tts_text;
     }
   }
 
   selectTokenFromList(token: MemecoinToken): void {
-    this.setFocusToken(token, false);
+    this.setFocusToken(token, false, true);
   }
 
   async triggerManualCheck(mintOverride?: string): Promise<void> {
@@ -313,7 +584,7 @@ export class AppComponent implements OnInit, OnDestroy {
       if (resp.ok) {
         const data = await resp.json();
         if (data.token) {
-          this.setFocusToken(data.token, true);
+          this.setFocusToken(data.token, true, true);
         }
         this.manualMintInput = '';
       }
@@ -324,23 +595,42 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  async updateQrCode(mintAddress: string): Promise<void> {
-    const cleanMint = mintAddress || 'So11111111111111111111111111111111111111112';
-    this.currentAffiliateUrl = `${environment.affiliateBaseUrl}${cleanMint}&ref=${encodeURIComponent(environment.affiliateRefCode)}`;
+  private async initRotatingAffiliateQrCodes(): Promise<void> {
     try {
-      this.qrCodeDataUrl = await QRCode.toDataURL(this.currentAffiliateUrl, {
-        width: 136,
+      this.photonQrDataUrl = await QRCode.toDataURL(this.photonAffiliateUrl, {
+        width: 116,
         margin: 1,
         color: {
-          dark: '#06080f',
-          light: '#14f195'
+          dark: '#05070e',
+          light: '#ffffff'
         }
       });
+      this.trojanQrDataUrl = await QRCode.toDataURL(this.trojanAffiliateUrl, {
+        width: 116,
+        margin: 1,
+        color: {
+          dark: '#05070e',
+          light: '#ffffff'
+        }
+      });
+      this.activeAffiliateQrDataUrl =
+        this.activeAffiliatePlatform === 'PHOTON' ? this.photonQrDataUrl : this.trojanQrDataUrl;
     } catch (err) {
-      console.error('QR generation failed:', err);
+      console.error('Affiliate QR generation failed:', err);
     }
   }
 
+  switchAffiliatePlatform(target?: 'PHOTON' | 'TROJAN'): void {
+    this.activeAffiliatePlatform =
+      target ?? (this.activeAffiliatePlatform === 'PHOTON' ? 'TROJAN' : 'PHOTON');
+    this.activeAffiliateQrDataUrl =
+      this.activeAffiliatePlatform === 'PHOTON' ? this.photonQrDataUrl : this.trojanQrDataUrl;
+    this.affiliateCountdownSec = this.AFFILIATE_QR_ROTATION_SEC;
+  }
+
+  // ============================================================================
+  // AUDIO, BACKGROUND MUSIC & DUCKING ENGINE
+  // ============================================================================
   private ensureAudioContext(): AudioContext | null {
     if (!this.audioCtx) {
       const AudioContextClass =
@@ -367,19 +657,33 @@ export class AppComponent implements OnInit, OnDestroy {
         'Audio system active. Live voice alerts for new SAFE Solana gems are now operational.'
       );
     } else {
-      if (this.ttsDelayTimer) {
-        clearTimeout(this.ttsDelayTimer);
-        this.ttsDelayTimer = null;
-      }
-      if (this.currentAudio) {
-        this.currentAudio.pause();
-        this.currentAudio = null;
-      }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      this.cancelActiveVoicePlayback();
       this.isSpeakingTts = false;
       this.stopBackgroundMusic();
+    }
+  }
+
+  private cancelActiveVoicePlayback(): void {
+    if (this.ttsDelayTimer) {
+      clearTimeout(this.ttsDelayTimer);
+      this.ttsDelayTimer = null;
+    }
+    if (this.currentAudio) {
+      this.currentAudio.onended = null;
+      this.currentAudio.onerror = null;
+      this.currentAudio.onplay = null;
+      this.currentAudio.onplaying = null;
+      this.currentAudio.pause();
+      this.currentAudio = null;
+    }
+    if (this.activeUtterance) {
+      this.activeUtterance.onend = null;
+      this.activeUtterance.onerror = null;
+      this.activeUtterance.onstart = null;
+      this.activeUtterance = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
     }
   }
 
@@ -434,15 +738,16 @@ export class AppComponent implements OnInit, OnDestroy {
       clearInterval(this.duckFadeTimer);
       this.duckFadeTimer = null;
     }
+    if (this.duckWatchdogTimer) {
+      clearInterval(this.duckWatchdogTimer);
+      this.duckWatchdogTimer = null;
+    }
     if (this.bgMusicAudio) {
       this.bgMusicAudio.pause();
     }
     this.stopWebAudioLoFiFallback();
   }
 
-  /**
-   * Web Audio API Synthwave / Lo-Fi chill ambient loop fallback if the external stream drops or is blocked.
-   */
   private startWebAudioLoFiFallback(): void {
     if (this.bgFallbackActive || !this.audioEnabled || !this.bgMusicEnabled) {
       return;
@@ -526,9 +831,6 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  /**
-   * Immediately ducks the background music volume to 0.04 (4%) when an alert beep + TTS starts.
-   */
   duckBackgroundMusic(): void {
     this.isSpeakingTts = true;
     if (this.duckFadeTimer) {
@@ -536,13 +838,40 @@ export class AppComponent implements OnInit, OnDestroy {
       this.duckFadeTimer = null;
     }
     this.applyBgMusicVolume(this.BG_MUSIC_DUCKED_VOL);
+
+    if (!this.duckWatchdogTimer) {
+      this.duckWatchdogTimer = setInterval(() => {
+        if (this.isSpeakingTts) {
+          if (this.bgMusicAudio && this.bgMusicAudio.volume > this.BG_MUSIC_DUCKED_VOL) {
+            this.bgMusicAudio.volume = this.BG_MUSIC_DUCKED_VOL;
+          }
+          if (this.bgSynthMasterGain && this.audioCtx) {
+            this.bgSynthMasterGain.gain.setTargetAtTime(this.BG_MUSIC_DUCKED_VOL, this.audioCtx.currentTime, 0.03);
+          }
+        }
+      }, 90);
+    }
   }
 
-  /**
-   * Gradually restores the background music volume from 0.04 back to 0.18 (18%) when TTS ends.
-   */
-  restoreBackgroundMusicVolume(): void {
+  restoreBackgroundMusicVolume(sessionId?: number): void {
+    if (sessionId !== undefined && sessionId !== this.activeVoiceSessionId) {
+      return;
+    }
+
+    const htmlAudioStillPlaying =
+      this.currentAudio !== null && !this.currentAudio.paused && !this.currentAudio.ended;
+    const webSpeechStillPlaying =
+      typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking;
+
+    if (htmlAudioStillPlaying || webSpeechStillPlaying) {
+      return;
+    }
+
     this.isSpeakingTts = false;
+    if (this.duckWatchdogTimer) {
+      clearInterval(this.duckWatchdogTimer);
+      this.duckWatchdogTimer = null;
+    }
     if (this.duckFadeTimer) {
       clearInterval(this.duckFadeTimer);
       this.duckFadeTimer = null;
@@ -567,10 +896,6 @@ export class AppComponent implements OnInit, OnDestroy {
     }, 45);
   }
 
-  /**
-   * Short crisp alert beep (520Hz -> 780Hz) via Web Audio API played right before TTS voice playback.
-   * Returns the beep duration in milliseconds.
-   */
   playPreTtsBeep(): number {
     if (!this.audioEnabled) return 0;
     const ctx = this.ensureAudioContext();
@@ -633,73 +958,114 @@ export class AppComponent implements OnInit, OnDestroy {
   playTtsAudio(audioUrl?: string | null, fallbackText?: string): void {
     if (!this.audioEnabled) return;
 
-    if (this.ttsDelayTimer) {
-      clearTimeout(this.ttsDelayTimer);
-      this.ttsDelayTimer = null;
-    }
-    if (this.currentAudio) {
-      this.currentAudio.pause();
-      this.currentAudio = null;
-    }
+    // Detach callbacks & stop any previous voice session first so stale onend never unducks
+    this.cancelActiveVoicePlayback();
 
-    // Duck background music to 0.04 (4%) immediately before beep + TTS voice
+    const sessionId = ++this.activeVoiceSessionId;
     this.duckBackgroundMusic();
-
-    // Play crisp 520Hz -> 780Hz attention beep immediately before voice playback
     const delayMs = this.playPreTtsBeep();
 
     this.ttsDelayTimer = setTimeout(() => {
-      if (!this.audioEnabled) {
-        this.restoreBackgroundMusicVolume();
+      if (!this.audioEnabled || sessionId !== this.activeVoiceSessionId) {
+        this.restoreBackgroundMusicVolume(sessionId);
         return;
       }
 
       if (audioUrl) {
         const fullUrl = audioUrl.startsWith('http') ? audioUrl : `${environment.apiUrl}${audioUrl}`;
         try {
-          this.currentAudio = new Audio(fullUrl);
-          this.currentAudio.volume = 1.0;
-          this.currentAudio.addEventListener('ended', () => {
-            this.restoreBackgroundMusicVolume();
-          });
-          this.currentAudio.addEventListener('error', () => {
-            this.speakWithBrowserFallback(fallbackText);
-          });
-          this.currentAudio.play().catch(() => {
-            this.speakWithBrowserFallback(fallbackText);
+          const audio = new Audio(fullUrl);
+          audio.volume = 1.0;
+          this.currentAudio = audio;
+
+          audio.onplay = () => {
+            if (sessionId === this.activeVoiceSessionId) {
+              this.duckBackgroundMusic();
+            }
+          };
+          audio.onplaying = () => {
+            if (sessionId === this.activeVoiceSessionId) {
+              this.duckBackgroundMusic();
+            }
+          };
+          audio.onended = () => {
+            if (this.currentAudio === audio) {
+              this.currentAudio = null;
+            }
+            this.restoreBackgroundMusicVolume(sessionId);
+          };
+          audio.onerror = () => {
+            if (this.currentAudio === audio) {
+              this.currentAudio = null;
+            }
+            this.speakWithBrowserFallback(fallbackText, sessionId);
+          };
+
+          audio.play().catch(() => {
+            if (this.currentAudio === audio) {
+              this.currentAudio = null;
+            }
+            this.speakWithBrowserFallback(fallbackText, sessionId);
           });
           return;
         } catch {
-          this.speakWithBrowserFallback(fallbackText);
+          this.speakWithBrowserFallback(fallbackText, sessionId);
           return;
         }
       }
 
-      this.speakWithBrowserFallback(fallbackText);
+      this.speakWithBrowserFallback(fallbackText, sessionId);
     }, delayMs);
   }
 
-  private speakWithBrowserFallback(text?: string): void {
-    if (!this.audioEnabled || !text || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      this.restoreBackgroundMusicVolume();
+  private speakWithBrowserFallback(text?: string, sessionId: number = this.activeVoiceSessionId): void {
+    if (
+      !this.audioEnabled ||
+      !text ||
+      sessionId !== this.activeVoiceSessionId ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window)
+    ) {
+      this.restoreBackgroundMusicVolume(sessionId);
       return;
     }
     try {
+      if (this.activeUtterance) {
+        this.activeUtterance.onend = null;
+        this.activeUtterance.onerror = null;
+        this.activeUtterance.onstart = null;
+        this.activeUtterance = null;
+      }
       window.speechSynthesis.cancel();
+
+      this.duckBackgroundMusic();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'en-US';
       utterance.rate = 0.92;
       utterance.pitch = 0.85;
       utterance.volume = 1.0;
+      this.activeUtterance = utterance;
+
+      utterance.onstart = () => {
+        if (sessionId === this.activeVoiceSessionId) {
+          this.duckBackgroundMusic();
+        }
+      };
       utterance.onend = () => {
-        this.restoreBackgroundMusicVolume();
+        if (this.activeUtterance === utterance) {
+          this.activeUtterance = null;
+        }
+        this.restoreBackgroundMusicVolume(sessionId);
       };
       utterance.onerror = () => {
-        this.restoreBackgroundMusicVolume();
+        if (this.activeUtterance === utterance) {
+          this.activeUtterance = null;
+        }
+        this.restoreBackgroundMusicVolume(sessionId);
       };
       window.speechSynthesis.speak(utterance);
     } catch {
-      this.restoreBackgroundMusicVolume();
+      this.restoreBackgroundMusicVolume(sessionId);
     }
   }
 
@@ -707,6 +1073,12 @@ export class AppComponent implements OnInit, OnDestroy {
     if (level === 'SAFE') return 'SAFE';
     if (level === 'WARNING') return 'WARN';
     return 'DANGER';
+  }
+
+  formatRotationCountdown(): string {
+    const mins = Math.floor(this.rotationCountdownSec / 60);
+    const secs = this.rotationCountdownSec % 60;
+    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
   }
 
   formatUsd(val: number | undefined | null): string {

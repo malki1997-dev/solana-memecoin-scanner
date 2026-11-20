@@ -7,11 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import edge_tts
+from config import settings
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-
-from config import settings
 from news_bot import NewsBot
 from scanner import (
     MemecoinScanner,
@@ -19,6 +18,7 @@ from scanner import (
     build_safe_gem_tts_text,
     generate_ai_verdict,
 )
+from youtube_chat import YouTubeChatListener
 
 logging.basicConfig(
     level=logging.INFO,
@@ -57,6 +57,7 @@ class ConnectionManager:
 ws_manager = ConnectionManager()
 news_bot = NewsBot()
 scanner = MemecoinScanner(news_bot=news_bot)
+youtube_chat_listener = YouTubeChatListener()
 
 
 async def generate_tts_audio(text: str, prefix: str = "gem") -> str | None:
@@ -165,16 +166,25 @@ async def handle_news_broadcast(news_item: dict[str, Any]) -> None:
     )
 
 
+async def handle_youtube_check_command(mint_address: str, author_name: str) -> None:
+    await check_token_endpoint(mint_address, requested_by=author_name)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Initial fetch before starting background loops
     scanner_task = asyncio.create_task(scanner.run_loop(handle_scan_cycle_result))
     news_task = asyncio.create_task(news_bot.run_loop(handle_news_broadcast))
+    youtube_task = asyncio.create_task(
+        youtube_chat_listener.run_loop(handle_youtube_check_command)
+    )
     yield
     scanner.stop()
     news_bot.stop()
+    youtube_chat_listener.stop()
     scanner_task.cancel()
     news_task.cancel()
+    youtube_task.cancel()
 
 
 app = FastAPI(
@@ -220,17 +230,22 @@ async def get_initial_state() -> dict[str, Any]:
 
 
 @app.post("/api/check/{token_address}")
-async def check_token_endpoint(token_address: str) -> dict[str, Any]:
+async def check_token_endpoint(
+    token_address: str,
+    requested_by: str | None = None,
+) -> dict[str, Any]:
     """
-    On-demand audit endpoint triggered by `!check <token_address>` from chat or UI.
-    Queries DexScreener + RugCheck, synthesizes TTS audio if SAFE (or audit summary),
-    and broadcasts `TOKEN_AUDIT` to all connected WebSocket clients.
+    On-demand audit endpoint triggered by `!check <token_address>` from YouTube Live Chat or UI.
+    Queries DexScreener + RugCheck, synthesizes TTS audio, and broadcasts `TOKEN_AUDIT`
+    (including optional `requested_by`) to all connected WebSocket clients.
     """
     cleaned = token_address.strip()
     if len(cleaned) < 20 or len(cleaned) > 64:
         raise HTTPException(status_code=400, detail="Invalid Solana token address.")
 
     audit_result = await scanner.audit_token_on_demand(cleaned)
+    if requested_by:
+        audit_result["requested_by"] = requested_by
     if not audit_result.get("ai_verdict"):
         audit_result["ai_verdict"] = await generate_ai_verdict(audit_result)
     symbol = audit_result.get("symbol", "TOKEN")
@@ -239,12 +254,13 @@ async def check_token_endpoint(token_address: str) -> dict[str, Any]:
     audit_result["tts_text"] = tts_text
     audit_result["audio_url"] = audio_url
 
-    event_payload = {
+    event_payload: dict[str, Any] = {
         "type": "TOKEN_AUDIT",
         "token": audit_result,
         "ai_verdict": audit_result.get("ai_verdict"),
         "tts_text": tts_text,
         "audio_url": audio_url,
+        "requested_by": requested_by,
         "timestamp": datetime.now(UTC).isoformat(),
     }
     await ws_manager.broadcast(event_payload)

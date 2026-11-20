@@ -1,12 +1,11 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-import pytest
-from fastapi.testclient import TestClient
-
 import main
+import pytest
 import scanner as scanner_module
 from config import settings
+from fastapi.testclient import TestClient
 from main import app, news_bot, scanner
 from scanner import (
     build_audit_tts_text,
@@ -16,6 +15,7 @@ from scanner import (
     format_spoken_price,
     generate_ai_verdict,
 )
+from youtube_chat import YouTubeChatListener, parse_check_command
 
 
 def test_api_health_and_initial_state():
@@ -218,3 +218,21 @@ async def test_scan_once_and_check_with_mocks():
         assert format_spoken_price(0.000042) == "0.000042"
         assert build_fallback_ai_verdict(result["tokens"][0]) != ""
         news_bot._seen_whale_keys.clear()
+
+
+def test_youtube_chat_command_parsing_and_cooldown():
+    """e) Unit test for YouTube Live Chat !check command parsing and 20s anti-spam cooldown."""
+    valid_mint = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+    assert parse_check_command(f"!check {valid_mint}") == valid_mint
+    assert parse_check_command(f"  !CHECK   {valid_mint}  please audit ") == valid_mint
+    assert parse_check_command("hello stream!") is None
+    assert parse_check_command("!check short_invalid") is None
+    assert parse_check_command("!check 0OIlInvalidBase58Characters1111111111111") is None
+
+    listener = YouTubeChatListener(cooldown_sec=20.0)
+    first = listener.process_chat_message(f"!check {valid_mint}", "@CryptoWhale99")
+    assert first == (valid_mint, "CryptoWhale99")
+
+    # Immediate second request within 20s cooldown must be rejected
+    second = listener.process_chat_message(f"!check {valid_mint}", "SpamUser")
+    assert second is None

@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from config import settings
 from news_bot import NewsBot
 
@@ -248,8 +247,10 @@ def build_audit_tts_text(token: dict[str, Any]) -> str:
     status = token.get("risk_level", "WARNING")
     liq = round(float(token.get("liquidity_usd") or 0.0))
     ai_verdict = str(token.get("ai_verdict") or "").strip()
+    requested_by = str(token.get("requested_by") or "").strip()
+    requester_prefix = f"Requested by {requested_by}. " if requested_by else ""
     base_text = (
-        f"Audit complete for {symbol}. "
+        f"{requester_prefix}Audit complete for {symbol}. "
         f"Security status is {status}, liquidity is {liq} dollars."
     )
     return f"{base_text} AI Analyst Verdict: {ai_verdict}" if ai_verdict else base_text

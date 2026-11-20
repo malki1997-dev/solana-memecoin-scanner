@@ -1,6 +1,5 @@
-from fastapi.testclient import TestClient
-
 import main as main_module
+from fastapi.testclient import TestClient
 from main import app, news_bot, scanner
 from scanner import classify_rugcheck_summary
 

@@ -36,7 +36,7 @@
       </div>
     </div>
 
-    <!-- Interactive !check Command Input & Audio Button -->
+    <!-- Interactive !check Command Input & Audio Buttons -->
     <div class="hud-controls">
       <form class="check-form" (ngSubmit)="triggerManualCheck()">
         <input
@@ -75,258 +75,395 @@
     </div>
   </header>
 
-  <!-- ================= MAIN 2-COLUMN WORKSPACE (956px) ================= -->
+  <!-- ================= MAIN SPLIT-SCREEN WORKSPACE (956px) ================= -->
   <main class="hud-main">
-    <!-- ========== LEFT ZONE (55%) : LIVE SOLANA MEMECOINS STREAM ========== -->
+    <!-- ========== LEFT PANEL (35% WIDTH) : LIVE FEED + PERSISTENT AFFILIATE CTA ========== -->
     <section class="left-zone">
-      <div class="panel-header">
-        <div class="panel-title">
-          <span class="section-tag">LIVE FEED (10S)</span>
-          <h2>NEW SOLANA MEMECOINS & RUGCHECK AUDIT</h2>
-        </div>
-        <div class="legend-pills">
-          <span class="badge-pill safe">● SAFE</span>
-          <span class="badge-pill warn">● WARN</span>
-          <span class="badge-pill danger">● DANGER</span>
-        </div>
-      </div>
-
-      <div class="token-table-header">
-        <span class="col-status">RUGCHECK</span>
-        <span class="col-token">TOKEN / MINT</span>
-        <span class="col-price">PRICE USD</span>
-        <span class="col-liq">LIQUIDITY</span>
-        <span class="col-vol">VOLUME (5M / 1H)</span>
-        <span class="col-chg">CHG 5M / 1H</span>
-        <span class="col-action">AUDIT</span>
-      </div>
-
-      <div class="token-list">
-        <div
-          *ngFor="let t of tokens"
-          class="token-row"
-          [class.selected]="focusToken?.mint === t.mint"
-          [class.row-safe]="t.risk_level === 'SAFE'"
-          (click)="selectTokenFromList(t)"
-        >
-          <!-- RugCheck Badge -->
-          <div class="col-status">
-            <span
-              class="rug-badge"
-              [class.safe]="t.risk_level === 'SAFE'"
-              [class.warn]="t.risk_level === 'WARNING'"
-              [class.danger]="t.risk_level === 'DANGER'"
-            >
-              {{ getBadgeLabel(t.risk_level) }}
-            </span>
+      <div class="feed-card">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span class="section-tag">LIVE FEED (10S)</span>
+            <h2>DETECTED SOLANA TOKENS & AI SCORE</h2>
           </div>
+          <div class="legend-pills">
+            <span class="badge-pill safe">● SAFE</span>
+            <span class="badge-pill warn">● WARN</span>
+            <span class="badge-pill danger">● DANGER</span>
+          </div>
+        </div>
 
-          <!-- Token Info -->
-          <div class="col-token">
-            <div class="token-avatar">
-              <img *ngIf="t.icon" [src]="t.icon" alt="" (error)="t.icon = ''" />
-              <span *ngIf="!t.icon">{{ t.symbol.slice(0, 2) }}</span>
+        <div class="token-table-header">
+          <span class="col-status">STATUS / AI</span>
+          <span class="col-token">TOKEN / MINT</span>
+          <span class="col-price">PRICE / LIQ</span>
+          <span class="col-vol">VOL 5M / CHG</span>
+          <span class="col-action">AUDIT</span>
+        </div>
+
+        <div class="token-list">
+          <div
+            *ngFor="let t of tokens"
+            class="token-row"
+            [class.selected]="focusToken?.mint === t.mint"
+            [class.row-safe]="t.risk_level === 'SAFE'"
+            (click)="selectTokenFromList(t)"
+          >
+            <!-- RugCheck Status + AI Score Badge -->
+            <div class="col-status">
+              <span
+                class="rug-badge"
+                [class.safe]="t.risk_level === 'SAFE'"
+                [class.warn]="t.risk_level === 'WARNING'"
+                [class.danger]="t.risk_level === 'DANGER'"
+              >
+                {{ getBadgeLabel(t.risk_level) }}
+              </span>
+              <span
+                class="ai-score-mini mono"
+                [class.high-score]="getAiScore(t) >= HIGH_AI_SCORE_OVERRIDE_THRESHOLD"
+              >
+                AI {{ getAiScore(t) }}
+              </span>
             </div>
-            <div class="token-meta">
-              <div class="token-sym-line">
-                <span class="token-symbol">${{ t.symbol }}</span>
-                <span class="dex-tag">{{ t.dex_id }}</span>
+
+            <!-- Token Info -->
+            <div class="col-token">
+              <div class="token-avatar">
+                <img *ngIf="t.icon" [src]="t.icon" alt="" (error)="t.icon = ''" />
+                <span *ngIf="!t.icon">{{ t.symbol.slice(0, 2) }}</span>
               </div>
-              <span class="token-name">{{ t.name }} • {{ shortMint(t.mint) }}</span>
+              <div class="token-meta">
+                <div class="token-sym-line">
+                  <span class="token-symbol">${{ t.symbol }}</span>
+                  <span class="dex-tag">{{ t.dex_id }}</span>
+                </div>
+                <span class="token-name">{{ t.name }} • {{ shortMint(t.mint) }}</span>
+              </div>
+            </div>
+
+            <!-- Price & Liquidity -->
+            <div class="col-price mono">
+              <span class="price-line">{{ formatPrice(t.price_usd) }}</span>
+              <span class="liq-val">Liq {{ formatUsd(t.liquidity_usd) }}</span>
+            </div>
+
+            <!-- Volume 5m & Price Change -->
+            <div class="col-vol mono">
+              <span class="vol-5m">{{ formatUsd(t.volume_5m) }}</span>
+              <span
+                class="chg-badge"
+                [class.pos]="t.change_5m >= 0"
+                [class.neg]="t.change_5m < 0"
+              >
+                {{ t.change_5m >= 0 ? '+' : '' }}{{ t.change_5m | number:'1.1-1' }}%
+              </span>
+            </div>
+
+            <!-- Quick !check trigger -->
+            <div class="col-action">
+              <button
+                type="button"
+                class="btn-row-audit"
+                (click)="$event.stopPropagation(); triggerManualCheck(t.mint)"
+              >
+                !check
+              </button>
             </div>
           </div>
 
-          <!-- Price -->
-          <div class="col-price mono">
-            {{ formatPrice(t.price_usd) }}
+          <!-- Empty / Loading state -->
+          <div *ngIf="tokens.length === 0" class="empty-scan-state">
+            <div class="radar-spinner"></div>
+            <p>Synchronizing live feed with DexScreener Solana & RugCheck...</p>
           </div>
+        </div>
+      </div>
 
-          <!-- Liquidity -->
-          <div class="col-liq mono">
-            <span class="liq-val">{{ formatUsd(t.liquidity_usd) }}</span>
-          </div>
+      <!-- AUTOMATED 30-SECOND ROTATING PRO TRADING TOOLS QR WIDGET (BOTTOM LEFT SIDEBAR) -->
+      <div
+        class="affiliate-cta-card"
+        [class.trojan-mode]="activeAffiliatePlatform === 'TROJAN'"
+      >
+        <div
+          class="qr-wrapper"
+          [class.trojan-border]="activeAffiliatePlatform === 'TROJAN'"
+        >
+          <img
+            *ngIf="activeAffiliateQrDataUrl"
+            [src]="activeAffiliateQrDataUrl"
+            [alt]="activeAffiliatePlatform + ' QR Code'"
+            class="qr-image"
+          />
+          <svg
+            *ngIf="!activeAffiliateQrDataUrl"
+            class="qr-placeholder-svg"
+            viewBox="0 0 100 100"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <rect width="100" height="100" rx="8" fill="#ffffff" />
+            <rect x="10" y="10" width="26" height="26" fill="none" stroke="#05070e" stroke-width="6" />
+            <rect x="18" y="18" width="10" height="10" fill="#05070e" />
+            <rect x="64" y="10" width="26" height="26" fill="none" stroke="#05070e" stroke-width="6" />
+            <rect x="72" y="18" width="10" height="10" fill="#05070e" />
+            <rect x="10" y="64" width="26" height="26" fill="none" stroke="#05070e" stroke-width="6" />
+            <rect x="18" y="72" width="10" height="10" fill="#05070e" />
+            <rect x="44" y="44" width="14" height="14" fill="#05070e" />
+            <rect x="66" y="66" width="22" height="22" fill="#05070e" />
+          </svg>
+          <span class="qr-caption">SCAN TO TRADE</span>
+        </div>
 
-          <!-- Volume 5m / 1h -->
-          <div class="col-vol mono">
-            <span class="vol-5m">{{ formatUsd(t.volume_5m) }}</span>
-            <span class="vol-1h">/ {{ formatUsd(t.volume_1h) }}</span>
-          </div>
-
-          <!-- Price Change 5m / 1h -->
-          <div class="col-chg mono">
+        <div class="affiliate-cta-content">
+          <div class="trade-fast-header">
             <span
-              class="chg-badge"
-              [class.pos]="t.change_5m >= 0"
-              [class.neg]="t.change_5m < 0"
+              class="fast-badge"
+              [class.trojan-badge]="activeAffiliatePlatform === 'TROJAN'"
             >
-              {{ t.change_5m >= 0 ? '+' : '' }}{{ t.change_5m | number:'1.1-1' }}%
+              PRO TRADING TOOLS
             </span>
-            <span
-              class="chg-sub"
-              [class.pos]="t.change_1h >= 0"
-              [class.neg]="t.change_1h < 0"
-            >
-              1h: {{ t.change_1h >= 0 ? '+' : '' }}{{ t.change_1h | number:'1.0-0' }}%
+            <span class="qr-switch-countdown mono">
+              Switching in {{ affiliateCountdownSec }}s...
             </span>
           </div>
 
-          <!-- Quick !check trigger -->
-          <div class="col-action">
+          <!-- Dynamic Call-to-Action (Title + Subtitle) -->
+          <div class="pro-tool-cta-block">
+            <h3 class="pro-tool-title">
+              {{ activeAffiliatePlatform === 'PHOTON' ? 'Trade Faster on Photon (Web/PC)' : 'Trade on Trojan (Telegram Bot)' }}
+            </h3>
+            <p class="pro-tool-subtitle">
+              {{ activeAffiliatePlatform === 'PHOTON' ? 'Scan to snipe new Solana launches instantly' : 'Scan for instant buys + 10% fee discount' }}
+            </p>
+          </div>
+
+          <!-- Active Tool Indicator Tabs -->
+          <div class="affiliate-links-row">
+            <a
+              [href]="photonAffiliateUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="affiliate-btn photon-btn"
+              [class.active-platform]="activeAffiliatePlatform === 'PHOTON'"
+            >
+              <span class="platform-dot" *ngIf="activeAffiliatePlatform === 'PHOTON'"></span>
+              <span>⚡ Photon (Web/PC)</span>
+            </a>
+            <a
+              [href]="trojanAffiliateUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="affiliate-btn trojan-btn"
+              [class.active-platform]="activeAffiliatePlatform === 'TROJAN'"
+            >
+              <span class="platform-dot" *ngIf="activeAffiliatePlatform === 'TROJAN'"></span>
+              <span>🐴 Trojan (Telegram)</span>
+            </a>
+          </div>
+
+          <!-- 30-Second Countdown Progress Bar & Footer Note -->
+          <div class="qr-rotation-footer">
+            <div class="qr-rotation-meta">
+              <span class="qr-rotation-hint">Links also in Description</span>
+              <span class="qr-rotation-sec mono">{{ affiliateCountdownSec }}s / {{ AFFILIATE_QR_ROTATION_SEC }}s</span>
+            </div>
+            <div class="qr-rotation-track">
+              <div
+                class="qr-rotation-fill"
+                [class.trojan-fill]="activeAffiliatePlatform === 'TROJAN'"
+                [style.width.%]="(affiliateCountdownSec / AFFILIATE_QR_ROTATION_SEC) * 100"
+              ></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== RIGHT PANEL (65% WIDTH - "THE SPOTLIGHT") : HEADER + AI + LIVE DEXSCREENER CHART ========== -->
+    <section class="right-zone">
+      <div class="spotlight-card" *ngIf="focusToken as ft; else emptySpotlight">
+        <!-- Spotlight Top Bar: Token Identity + Contract Address + AI Score + Rotation Timer -->
+        <div class="spotlight-top-bar">
+          <div class="spotlight-identity">
+            <div class="focus-avatar">
+              <img *ngIf="ft.icon" [src]="ft.icon" alt="" (error)="ft.icon = ''" />
+              <span *ngIf="!ft.icon">{{ ft.symbol.slice(0, 3) }}</span>
+            </div>
+            <div class="spotlight-id-meta">
+              <div class="spotlight-title-line">
+                <span class="spotlight-tag" [class.manual]="ft.is_manual_check">
+                  {{ ft.is_manual_check ? '🔍 !CHECK SPOTLIGHT' : '🎯 THE SPOTLIGHT' }}
+                </span>
+                <span class="requested-by-pill" *ngIf="ft.requested_by">
+                  Requested by &#64;{{ ft.requested_by }}
+                </span>
+                <span class="focus-symbol">${{ ft.symbol }}</span>
+                <span class="focus-name">{{ ft.name }}</span>
+                <span class="dex-tag">{{ ft.dex_id }}</span>
+              </div>
+              <div class="spotlight-contract-row mono">
+                <span class="contract-label">CA:</span>
+                <span class="contract-addr">{{ ft.mint }}</span>
+                <span class="lp-lock-inline">LP LOCKED: {{ ft.lp_locked_pct }}%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Key Live Metrics Strip -->
+          <div class="spotlight-kpi-strip mono">
+            <div class="kpi-pill">
+              <span class="kpi-lbl">PRICE USD</span>
+              <span class="kpi-val accent-sol">{{ formatPrice(ft.price_usd) }}</span>
+            </div>
+            <div class="kpi-pill">
+              <span class="kpi-lbl">LIQUIDITY</span>
+              <span class="kpi-val accent-cyan">{{ formatUsd(ft.liquidity_usd) }}</span>
+            </div>
+            <div class="kpi-pill">
+              <span class="kpi-lbl">VOL 5M / 1H</span>
+              <span class="kpi-val">{{ formatUsd(ft.volume_5m) }} / {{ formatUsd(ft.volume_1h) }}</span>
+            </div>
+            <div class="kpi-pill">
+              <span class="kpi-lbl">5M FLOW</span>
+              <span class="kpi-val">
+                <span class="pos">{{ ft.buys_5m }}B</span>/<span class="neg">{{ ft.sells_5m }}S</span>
+                ({{ ft.change_5m >= 0 ? '+' : '' }}{{ ft.change_5m | number:'1.1-1' }}%)
+              </span>
+            </div>
+          </div>
+
+          <!-- AI Score + RugCheck Badges + Auto-Rotation Timer -->
+          <div class="spotlight-badges-block">
+            <div
+              class="ai-score-badge"
+              [class.elite]="getAiScore(ft) >= HIGH_AI_SCORE_OVERRIDE_THRESHOLD"
+            >
+              <span class="ai-score-label">AI SCORE</span>
+              <span class="ai-score-value mono">{{ getAiScore(ft) }}/100</span>
+            </div>
+
+            <div
+              class="focus-rug-pill"
+              [class.safe]="ft.risk_level === 'SAFE'"
+              [class.warn]="ft.risk_level === 'WARNING'"
+              [class.danger]="ft.risk_level === 'DANGER'"
+            >
+              <span class="rug-status-text">{{ getBadgeLabel(ft.risk_level) }}</span>
+              <span class="rug-score-num">RISK {{ ft.risk_score }}/100</span>
+            </div>
+
+            <div class="rotation-timer-pill mono" title="Auto-rotates every 2.5m (instant override on AI Score >= 85)">
+              <span class="rot-label">NEXT GEM</span>
+              <span class="rot-time">{{ formatRotationCountdown() }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- AI Verdict & RugCheck Strip (Clean Verdict without Gemini Flash text/badge/icon) -->
+        <div class="spotlight-ai-strip">
+          <div class="ai-verdict-box">
+            <div class="ai-verdict-header">
+              <span class="ai-verdict-title">AI ANALYST VERDICT</span>
+              <span class="rug-inline-reasons">
+                <span *ngFor="let r of ft.risk_reasons.slice(0, 2)" class="reason-chip">{{ r }}</span>
+              </span>
+            </div>
+            <p class="ai-verdict-text">
+              {{ ft.ai_verdict || 'Analyzing on-chain liquidity depth, 5m order flow ratio, and contract risk profile...' }}
+            </p>
+          </div>
+        </div>
+
+        <!-- Live Embedded DexScreener Candlestick Chart -->
+        <div class="chart-embed-container">
+          <iframe
+            *ngIf="spotlightChartUrl"
+            [src]="spotlightChartUrl"
+            class="dexscreener-iframe"
+            title="DexScreener Live Solana Chart"
+            frameborder="0"
+            allow="clipboard-write"
+            allowfullscreen
+          ></iframe>
+        </div>
+      </div>
+
+      <ng-template #emptySpotlight>
+        <div class="spotlight-card empty-spotlight">
+          <div class="radar-spinner"></div>
+          <h3>INITIALIZING LIVE DEXSCREENER SPOTLIGHT CHART...</h3>
+          <p>Waiting for first high-scoring Solana gem from live scanner stream.</p>
+        </div>
+      </ng-template>
+    </section>
+  </main>
+
+  <!-- ================= PERIODIC 15-MINUTE DONATION OVERLAY POPUP (1-MINUTE AUTO-DISMISS + MANUAL CLOSE) ================= -->
+  <div class="donation-popup-overlay" *ngIf="showDonationPopup">
+    <div class="donation-popup-card">
+      <div class="donation-qr-box">
+        <img
+          *ngIf="donationQrDataUrl"
+          [src]="donationQrDataUrl"
+          alt="Solana Phantom Donation QR"
+          class="donation-qr-img"
+        />
+        <svg
+          *ngIf="!donationQrDataUrl"
+          class="donation-qr-svg"
+          viewBox="0 0 120 120"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <rect width="120" height="120" rx="10" fill="#06080f" />
+          <rect x="12" y="12" width="30" height="30" fill="none" stroke="#14f195" stroke-width="6" />
+          <rect x="21" y="21" width="12" height="12" fill="#14f195" />
+          <rect x="78" y="12" width="30" height="30" fill="none" stroke="#14f195" stroke-width="6" />
+          <rect x="87" y="21" width="12" height="12" fill="#14f195" />
+          <rect x="12" y="78" width="30" height="30" fill="none" stroke="#14f195" stroke-width="6" />
+          <rect x="21" y="87" width="12" height="12" fill="#14f195" />
+          <rect x="52" y="52" width="16" height="16" fill="#9945ff" />
+          <rect x="78" y="78" width="26" height="26" fill="#14f195" />
+        </svg>
+        <span class="donation-qr-tag">PHANTOM / SOLANA TIP</span>
+      </div>
+
+      <div class="donation-info-col">
+        <div class="donation-header-line">
+          <span class="donation-live-pill">💎 COMMUNITY POWERED 24/7 STREAM</span>
+          <div class="donation-header-actions">
+            <span class="donation-timer-hint">AUTO-CLOSING IN {{ DONATION_POPUP_DURATION_MS / 1000 }}S</span>
             <button
               type="button"
-              class="btn-row-audit"
-              (click)="$event.stopPropagation(); triggerManualCheck(t.mint)"
+              class="btn-close-popup"
+              (click)="closeDonationPopup()"
+              aria-label="Close donation popup"
             >
-              !check
+              ✕
             </button>
           </div>
         </div>
 
-        <!-- Empty / Loading state -->
-        <div *ngIf="tokens.length === 0" class="empty-scan-state">
-          <div class="radar-spinner"></div>
-          <p>Synchronizing live feed with DexScreener Solana & RugCheck...</p>
-        </div>
-      </div>
-    </section>
+        <h2 class="donation-headline">Support the 24/7 Live Scanner</h2>
+        <p class="donation-subtext">
+          Help keep our high-frequency Solana RPC nodes, RugCheck AI audits, and real-time voice alerts running 24/7!
+        </p>
 
-    <!-- ========== RIGHT ZONE (45%) : LIVE FOCUS / AUDIT + TRADE FAST ========== -->
-    <section class="right-zone">
-      <!-- TOP CARD : LIVE FOCUS / AUDIT -->
-      <div class="focus-card" *ngIf="focusToken as ft">
-        <div class="focus-header">
-          <div class="focus-title-group">
-            <span class="focus-mode-tag" [class.manual]="ft.is_manual_check">
-              {{ ft.is_manual_check ? '🔍 !CHECK COMMAND RESULT' : '💎 LATEST GEM / LIVE FOCUS' }}
-            </span>
-            <h2>LIVE FOCUS / AUDIT</h2>
-          </div>
-
-          <div
-            class="focus-rug-pill"
-            [class.safe]="ft.risk_level === 'SAFE'"
-            [class.warn]="ft.risk_level === 'WARNING'"
-            [class.danger]="ft.risk_level === 'DANGER'"
-          >
-            <span class="rug-status-text">{{ getBadgeLabel(ft.risk_level) }}</span>
-            <span class="rug-score-num">RISK {{ ft.risk_score }}/100</span>
-          </div>
+        <div class="donation-qr-callout">
+          <span>Scan to Support the 24/7 Stream (SOL)</span>
         </div>
 
-        <!-- Token Identity Banner -->
-        <div class="focus-identity">
-          <div class="focus-avatar">
-            <img *ngIf="ft.icon" [src]="ft.icon" alt="" (error)="ft.icon = ''" />
-            <span *ngIf="!ft.icon">{{ ft.symbol.slice(0, 3) }}</span>
+        <!-- Visual Goal Progress Bar -->
+        <div class="donation-goal-block">
+          <div class="goal-label-row">
+            <span class="goal-title">{{ donationGoalLabel }}</span>
+            <span class="goal-pct mono">{{ donationGoalProgressPct }}%</span>
           </div>
-          <div class="focus-id-text">
-            <div class="focus-sym-row">
-              <span class="focus-symbol">${{ ft.symbol }}</span>
-              <span class="focus-name">{{ ft.name }}</span>
-            </div>
-            <div class="focus-mint mono">MINT: {{ ft.mint }}</div>
-          </div>
-          <div class="focus-price-box mono">
-            <span class="focus-price-label">CURRENT PRICE</span>
-            <span class="focus-price-val">{{ formatPrice(ft.price_usd) }}</span>
-          </div>
-        </div>
-
-        <!-- Key Metrics Grid -->
-        <div class="focus-metrics-grid">
-          <div class="f-metric">
-            <span class="f-label">LIQUIDITY</span>
-            <span class="f-val mono accent-cyan">{{ formatUsd(ft.liquidity_usd) }}</span>
-          </div>
-          <div class="f-metric">
-            <span class="f-label">VOLUME (5M)</span>
-            <span class="f-val mono">{{ formatUsd(ft.volume_5m) }}</span>
-          </div>
-          <div class="f-metric">
-            <span class="f-label">VOLUME (1H)</span>
-            <span class="f-val mono">{{ formatUsd(ft.volume_1h) }}</span>
-          </div>
-          <div class="f-metric">
-            <span class="f-label">CHANGE (5M / 1H)</span>
-            <span
-              class="f-val mono"
-              [class.pos]="ft.change_5m >= 0"
-              [class.neg]="ft.change_5m < 0"
-            >
-              {{ ft.change_5m >= 0 ? '+' : '' }}{{ ft.change_5m | number:'1.1-1' }}% /
-              {{ ft.change_1h >= 0 ? '+' : '' }}{{ ft.change_1h | number:'1.0-0' }}%
-            </span>
-          </div>
-          <div class="f-metric">
-            <span class="f-label">FDV / MCAP</span>
-            <span class="f-val mono">{{ formatUsd(ft.fdv_usd) }}</span>
-          </div>
-          <div class="f-metric">
-            <span class="f-label">5M TXNS (BUYS / SELLS)</span>
-            <span class="f-val mono">
-              <span class="pos">{{ ft.buys_5m }} B</span> / <span class="neg">{{ ft.sells_5m }} S</span>
-            </span>
-          </div>
-        </div>
-
-        <!-- RugCheck Detailed Reasons -->
-        <div class="rug-reasons-box">
-          <div class="rug-reasons-header">
-            <span>RUGCHECK SECURITY REPORT</span>
-            <span class="lp-lock-tag">LP LOCK: {{ ft.lp_locked_pct }}%</span>
-          </div>
-          <ul class="rug-reasons-list">
-            <li *ngFor="let reason of ft.risk_reasons">{{ reason }}</li>
-          </ul>
-        </div>
-
-        <!-- AI Analyst Verdict Box -->
-        <div class="ai-verdict-box">
-          <div class="ai-verdict-header">
-            <span class="ai-verdict-title">🤖 AI ANALYST VERDICT</span>
-            <span class="ai-verdict-badge">GEMINI 2.5 FLASH</span>
-          </div>
-          <p class="ai-verdict-text">
-            {{ ft.ai_verdict || 'Analyzing on-chain liquidity depth, 5m order flow ratio, and contract risk profile...' }}
-          </p>
-        </div>
-      </div>
-
-      <!-- BOTTOM CARD : FIXED "TRADE FAST SOLANA" + DYNAMIC QR CODE + CHAT COMMANDS -->
-      <div class="trade-fast-card">
-        <div class="qr-wrapper">
-          <img
-            *ngIf="qrCodeDataUrl"
-            [src]="qrCodeDataUrl"
-            alt="Trade Fast QR Code"
-            class="qr-image"
-          />
-          <span class="qr-caption">SCAN & SWAP</span>
-        </div>
-
-        <div class="trade-fast-content">
-          <div class="trade-fast-header">
-            <span class="fast-badge">⚡ TRADE FAST SOLANA</span>
-            <span class="ref-tag">REF: {{ affiliateRefCode }}</span>
-          </div>
-
-          <h3>INSTANT SWAP ON ${{ focusToken?.symbol || 'SOL' }}</h3>
-          <p class="trade-desc">
-            Scan the QR Code with Phantom / Solflare / Jupiter Mobile to open the
-            <strong class="mono">{{ shortMint(focusToken?.mint) }}</strong> pair directly via our fast affiliate link.
-          </p>
-
-          <div class="chat-instructions-box">
-            <div class="chat-cmd-title">💬 LIVE CHAT COMMANDS:</div>
-            <div class="chat-cmd-line">
-              <code class="cmd-pill">{{ chatCommandExample }}</code>
-              <span>Audit any Solana token live on screen + voice TTS alert!</span>
-            </div>
+          <div class="goal-progress-track">
+            <div class="goal-progress-fill" [style.width.%]="donationGoalProgressPct"></div>
           </div>
         </div>
       </div>
-    </section>
-  </main>
+    </div>
+  </div>
 
   <!-- ================= BOTTOM TICKER BAR (100% WIDTH, 56px) : BREAKING NEWS / WHALE ALERTS ================= -->
   <footer class="ticker-bar">
