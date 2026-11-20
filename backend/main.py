@@ -19,7 +19,7 @@ from scanner import (
     build_safe_gem_tts_text,
     generate_ai_verdict,
 )
-from youtube_chat import YouTubeChatListener
+from youtube_chat import YouTubeChatListener, generate_chat_ai_reply
 
 logging.basicConfig(
     level=logging.INFO,
@@ -182,13 +182,33 @@ async def handle_youtube_check_command(mint_address: str, author_name: str) -> N
     await check_token_endpoint(mint_address, requested_by=author_name)
 
 
+async def handle_youtube_ask_command(question: str, author_name: str) -> dict[str, Any]:
+    answer = await generate_chat_ai_reply(question)
+    tts_text = f"Question from {author_name}. {answer}"
+    audio_url = await generate_tts_audio(tts_text, prefix="ask_reply")
+    payload: dict[str, Any] = {
+        "type": "AI_CHAT_REPLY",
+        "author": author_name,
+        "question": question,
+        "answer": answer,
+        "tts_text": tts_text,
+        "audio_url": audio_url,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+    await ws_manager.broadcast(payload)
+    return payload
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Initial fetch before starting background loops
     scanner_task = asyncio.create_task(scanner.run_loop(handle_scan_cycle_result))
     news_task = asyncio.create_task(news_bot.run_loop(handle_news_broadcast))
     youtube_task = asyncio.create_task(
-        youtube_chat_listener.run_loop(handle_youtube_check_command)
+        youtube_chat_listener.run_loop(
+            handle_youtube_check_command,
+            handle_youtube_ask_command,
+        )
     )
     yield
     scanner.stop()
@@ -315,6 +335,16 @@ async def websocket_live(websocket: WebSocket) -> None:
                 mint = str(data.get("mint") or "").strip()
                 if len(mint) >= 20:
                     await check_token_endpoint(mint)
+            elif isinstance(data, dict) and data.get("action") == "ask":
+                question = str(data.get("question") or "").strip()
+                author = str(data.get("author") or "LiveViewer").strip()
+                if question:
+                    accepted = youtube_chat_listener.process_ask_message(
+                        f"!ask {question}" if not question.lower().startswith("!ask") else question,
+                        author,
+                    )
+                    if accepted is not None:
+                        await handle_youtube_ask_command(accepted[0], accepted[1])
             elif isinstance(data, dict) and data.get("action") == "ping":
                 await websocket.send_json(
                     {"type": "PONG", "timestamp": datetime.now(UTC).isoformat()}

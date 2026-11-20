@@ -14,6 +14,16 @@ export const DONATION_POPUP_DURATION_MS = 60 * 1000;      // Stays visible for 1
 export const SPOTLIGHT_ROTATION_INTERVAL_MS = 150_000;    // Auto-rotate spotlight every 2.5 minutes (150s)
 export const HIGH_AI_SCORE_OVERRIDE_THRESHOLD = 85;       // Immediately override spotlight for new gems >= 85
 export const AFFILIATE_QR_ROTATION_SEC = 30;              // Alternate affiliate QR code every 30 seconds
+export const AI_TOAST_INTERVAL_MS = 2 * 60 * 1000;        // AI Engagement Toast every 2 minutes (120,000 ms)
+export const AI_TOAST_DURATION_MS = 10 * 1000;            // AI Engagement Toast visible for 10 seconds
+export const AI_IDLE_PROMPT_ROTATION_SEC = 30;            // Rotate AI idle example prompts every 30 seconds
+
+export interface AiChatReply {
+  author: string;
+  question: string;
+  answer: string;
+  timestamp: string;
+}
 
 export interface MemecoinToken {
   mint: string;
@@ -99,6 +109,18 @@ export class AppComponent implements OnInit, OnDestroy {
   showDonationPopup = false;
   donationQrDataUrl = '';
 
+  // On-Screen AI Engagement UI state (2-min Toast + 30s Rotating Idle Prompts + Live !ask Reply)
+  showAiToast = false;
+  aiToastClosing = false;
+  activeAiChatReply: AiChatReply | null = null;
+  readonly aiIdlePrompts: string[] = [
+    'Try typing: !check <Token Address> for instant RugCheck',
+    'Try typing: !ask What is a honeypot?',
+    'Try typing: !ask How does liquidity lock work?'
+  ];
+  aiIdlePromptIndex = 0;
+  private aiIdlePromptTickSec = AI_IDLE_PROMPT_ROTATION_SEC;
+
   stats = {
     total_scanned: 0,
     safe_count: 0,
@@ -132,6 +154,10 @@ export class AppComponent implements OnInit, OnDestroy {
   private donationIntervalTimer: ReturnType<typeof setInterval> | null = null;
   private donationDismissTimer: ReturnType<typeof setTimeout> | null = null;
   private donationVoiceDeferTimer: ReturnType<typeof setTimeout> | null = null;
+  private aiToastIntervalTimer: ReturnType<typeof setInterval> | null = null;
+  private aiToastDismissTimer: ReturnType<typeof setTimeout> | null = null;
+  private aiToastCloseAnimTimer: ReturnType<typeof setTimeout> | null = null;
+  private aiChatReplyExpireTimer: ReturnType<typeof setTimeout> | null = null;
   private ttsDelayTimer: ReturnType<typeof setTimeout> | null = null;
   private duckFadeTimer: ReturnType<typeof setInterval> | null = null;
   private duckWatchdogTimer: ReturnType<typeof setInterval> | null = null;
@@ -156,8 +182,9 @@ export class AppComponent implements OnInit, OnDestroy {
     this.generateDonationQrCode();
     this.startSpotlightRotationTimer();
     this.startDonationPopupTimer();
+    this.startAiEngagementToastTimer();
 
-    // Master 1-second tick for UTC clock, 2.5m spotlight countdown, and 30s affiliate QR rotation
+    // Master 1-second tick for UTC clock, 2.5m spotlight countdown, 30s affiliate QR rotation, and 30s AI idle prompts
     // Initialized once in ngOnInit and never reset by WebSocket updates
     this.clockTimer = setInterval(() => {
       this.updateClock();
@@ -168,6 +195,12 @@ export class AppComponent implements OnInit, OnDestroy {
         this.affiliateCountdownSec--;
       } else {
         this.switchAffiliatePlatform();
+      }
+      if (this.aiIdlePromptTickSec > 1) {
+        this.aiIdlePromptTickSec--;
+      } else {
+        this.aiIdlePromptIndex = (this.aiIdlePromptIndex + 1) % this.aiIdlePrompts.length;
+        this.aiIdlePromptTickSec = AI_IDLE_PROMPT_ROTATION_SEC;
       }
     }, 1000);
 
@@ -191,6 +224,10 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.donationIntervalTimer) clearInterval(this.donationIntervalTimer);
     if (this.donationDismissTimer) clearTimeout(this.donationDismissTimer);
     if (this.donationVoiceDeferTimer) clearTimeout(this.donationVoiceDeferTimer);
+    if (this.aiToastIntervalTimer) clearInterval(this.aiToastIntervalTimer);
+    if (this.aiToastDismissTimer) clearTimeout(this.aiToastDismissTimer);
+    if (this.aiToastCloseAnimTimer) clearTimeout(this.aiToastCloseAnimTimer);
+    if (this.aiChatReplyExpireTimer) clearTimeout(this.aiChatReplyExpireTimer);
     if (this.ttsDelayTimer) clearTimeout(this.ttsDelayTimer);
     if (this.duckWatchdogTimer) clearInterval(this.duckWatchdogTimer);
     this.stopBackgroundMusic();
@@ -322,6 +359,38 @@ export class AppComponent implements OnInit, OnDestroy {
       clearTimeout(this.donationDismissTimer);
       this.donationDismissTimer = null;
     }
+  }
+
+  private startAiEngagementToastTimer(): void {
+    if (this.aiToastIntervalTimer) {
+      return;
+    }
+    this.aiToastIntervalTimer = setInterval(() => {
+      this.triggerAiEngagementToast();
+    }, AI_TOAST_INTERVAL_MS);
+  }
+
+  private triggerAiEngagementToast(): void {
+    if (this.showDonationPopup) {
+      return;
+    }
+    this.aiToastClosing = false;
+    this.showAiToast = true;
+
+    if (this.aiToastDismissTimer) clearTimeout(this.aiToastDismissTimer);
+    if (this.aiToastCloseAnimTimer) clearTimeout(this.aiToastCloseAnimTimer);
+
+    this.aiToastDismissTimer = setTimeout(() => {
+      this.aiToastClosing = true;
+      this.aiToastCloseAnimTimer = setTimeout(() => {
+        this.showAiToast = false;
+        this.aiToastClosing = false;
+      }, 380);
+    }, AI_TOAST_DURATION_MS - 380);
+  }
+
+  get currentAiIdlePrompt(): string {
+    return this.aiIdlePrompts[this.aiIdlePromptIndex] || this.aiIdlePrompts[0];
   }
 
   private speakDonationReminderSafely(): void {
@@ -558,6 +627,24 @@ export class AppComponent implements OnInit, OnDestroy {
           this.tickerItems = [item, ...this.tickerItems.filter(i => i.id !== item.id)].slice(0, 20);
         }
         break;
+
+      case 'AI_CHAT_REPLY':
+        if (msg.answer) {
+          this.activeAiChatReply = {
+            author: msg.author || 'Viewer',
+            question: msg.question || '',
+            answer: msg.answer,
+            timestamp: msg.timestamp || new Date().toISOString()
+          };
+          if (this.aiChatReplyExpireTimer) {
+            clearTimeout(this.aiChatReplyExpireTimer);
+          }
+          this.aiChatReplyExpireTimer = setTimeout(() => {
+            this.activeAiChatReply = null;
+          }, 22_000);
+          this.playTtsAudio(msg.audio_url, msg.tts_text || msg.answer);
+        }
+        break;
     }
   }
 
@@ -578,6 +665,13 @@ export class AppComponent implements OnInit, OnDestroy {
 
   async triggerManualCheck(mintOverride?: string): Promise<void> {
     let raw = (mintOverride || this.manualMintInput || '').trim();
+    if (!mintOverride && raw.toLowerCase().startsWith('!ask ')) {
+      if (this.ws && this.wsConnected) {
+        this.ws.send(JSON.stringify({ action: 'ask', question: raw, author: 'LiveChat' }));
+        this.manualMintInput = '';
+      }
+      return;
+    }
     if (raw.toLowerCase().startsWith('!check ')) {
       raw = raw.substring(7).trim();
     }

@@ -2,22 +2,43 @@
 set -euo pipefail
 
 export DISPLAY=:99
-FRONTEND_URL="${FRONTEND_URL:-http://frontend:80/?autoplay=1}"
+export HOME=/root
+export XDG_RUNTIME_DIR=/tmp/runtime-root
+mkdir -p "${XDG_RUNTIME_DIR}"
+chmod 700 "${XDG_RUNTIME_DIR}"
+
+FRONTEND_URL="${FRONTEND_URL:-http://localhost:4200/?autoplay=1}"
 YOUTUBE_RTMP_BASE="${YOUTUBE_RTMP_URL:-rtmp://a.rtmp.youtube.com/live2}"
 STREAM_KEY="${YOUTUBE_STREAM_KEY:-}"
+# 11 hours 45 minutes (42300 seconds) max per session to stay under YouTube's 12-hour VOD archiving limit
+MAX_STREAM_DURATION_SEC="${MAX_STREAM_DURATION_SEC:-42300}"
 
-echo "[streamer] Initializing 24/7 Solana Memecoin Live Streamer (1920x1080 @ 30fps)..."
+echo "[streamer] Initializing 24/7 Solana Memecoin Live Streamer (1920x1080 @ 30fps, 11h45 cycle=${MAX_STREAM_DURATION_SEC}s)..."
+
+# ------------------------------------------------------------------------------
+# 0. Start D-Bus system daemon so Chromium does not spam dbus errors
+# ------------------------------------------------------------------------------
+mkdir -p /run/dbus
+rm -f /run/dbus/pid
+dbus-daemon --system --fork 2>/dev/null || true
 
 # ------------------------------------------------------------------------------
 # 1. Start PulseAudio virtual null-sink to capture Chromium audio (Edge-TTS + BGM)
 # ------------------------------------------------------------------------------
-rm -rf /tmp/pulse-* /var/run/pulse/* 2>/dev/null || true
-pulseaudio -D --exit-idle-time=-1 --system=false --disallow-exit || true
+rm -rf /tmp/pulse-* /var/run/pulse/* /root/.config/pulse 2>/dev/null || true
+unset PULSE_SERVER
+
+pulseaudio -D --exit-idle-time=-1 \
+  --load="module-native-protocol-unix auth-anonymous=1 socket=/tmp/pulse-socket" \
+  --load="module-null-sink sink_name=virtual_speaker sink_properties=device.description=Virtual_Speaker" \
+  2>/dev/null || true
 sleep 1
 
-pactl load-module module-null-sink sink_name=virtual_speaker sink_properties=device.description="Virtual_Speaker" || true
+export PULSE_SERVER=unix:/tmp/pulse-socket
 pactl set-default-sink virtual_speaker || true
 pactl set-default-source virtual_speaker.monitor || true
+echo "[streamer] PulseAudio sinks ready:"
+pactl list short sinks || true
 
 # ------------------------------------------------------------------------------
 # 2. Start Xvfb virtual framebuffer display (:99 at 1920x1080x24)
@@ -48,10 +69,10 @@ chromium \
   --no-first-run \
   "${FRONTEND_URL}" &
 CHROMIUM_PID=$!
-sleep 4
+sleep 5
 
 # ------------------------------------------------------------------------------
-# 4. Auto-restarting FFmpeg RTMP stream loop to YouTube Live
+# 4. Auto-restarting FFmpeg RTMP stream loop (11h45m = 42300s cycle for YouTube VOD limit)
 # ------------------------------------------------------------------------------
 while true; do
   if [[ -z "${STREAM_KEY}" || "${STREAM_KEY}" == "your_youtube_stream_key_here" ]]; then
@@ -84,24 +105,28 @@ while true; do
       --window-position=0,0 \
       --hide-scrollbars \
       --disable-infobars \
+      --disable-notifications \
+      --disable-translate \
       --no-first-run \
       "${FRONTEND_URL}" &
     CHROMIUM_PID=$!
     sleep 3
   fi
 
-  echo "[streamer] Starting FFmpeg RTMP stream to ${YOUTUBE_RTMP_BASE}/****..."
-  ffmpeg -loglevel warning \
-    -thread_queue_size 1024 \
-    -f x11grab -video_size 1920x1080 -framerate 30 -draw_mouse 0 -i :99.0 \
-    -thread_queue_size 1024 \
-    -f pulse -i virtual_speaker.monitor \
-    -c:v libx264 -preset veryfast -pix_fmt yuv420p -r 30 \
-    -b:v 4500k -maxrate 4500k -bufsize 9000k \
-    -g 60 -keyint_min 60 \
-    -c:a aac -b:a 128k -ar 44100 -ac 2 \
-    -f flv "${YOUTUBE_RTMP_BASE}/${STREAM_KEY}" || true
+  echo "[streamer] Starting FFmpeg RTMP stream (max duration ${MAX_STREAM_DURATION_SEC}s / 11h45m) to ${YOUTUBE_RTMP_BASE}/****..."
+  timeout --signal=TERM --kill-after=10 "$((MAX_STREAM_DURATION_SEC + 15))" \
+    ffmpeg -hide_banner -loglevel info \
+      -thread_queue_size 1024 \
+      -f x11grab -video_size 1920x1080 -framerate 30 -draw_mouse 0 -i :99.0 \
+      -thread_queue_size 1024 \
+      -f pulse -i virtual_speaker.monitor \
+      -c:v libx264 -preset veryfast -pix_fmt yuv420p -r 30 \
+      -b:v 4500k -maxrate 4500k -bufsize 9000k \
+      -g 60 -keyint_min 60 \
+      -c:a aac -b:a 128k -ar 44100 -ac 2 \
+      -t "${MAX_STREAM_DURATION_SEC}" \
+      -f flv "${YOUTUBE_RTMP_BASE}/${STREAM_KEY}" || true
 
-  echo "[streamer] FFmpeg process exited. Reconnecting in 5 seconds..."
-  sleep 5
+  echo "[streamer] FFmpeg session terminated cleanly. Waiting 10 seconds before starting a fresh YouTube Live stream session..."
+  sleep 10
 done

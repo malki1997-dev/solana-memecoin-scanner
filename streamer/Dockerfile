@@ -1,16 +1,18 @@
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    DISPLAY=:99 \
-    PULSE_SERVER=unix:/tmp/pulse-socket
+    DISPLAY=:99
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     chromium \
     xvfb \
     pulseaudio \
+    alsa-utils \
+    libasound2-plugins \
     ffmpeg \
     ca-certificates \
     curl \
+    dbus \
     dbus-x11 \
     fonts-liberation \
     fonts-noto-color-emoji \

@@ -16,7 +16,13 @@ from scanner import (
     format_spoken_price,
     generate_ai_verdict,
 )
-from youtube_chat import YouTubeChatListener, parse_check_command
+from youtube_chat import (
+    OFF_TOPIC_STRICT_REPLY,
+    YouTubeChatListener,
+    generate_chat_ai_reply,
+    parse_ask_command,
+    parse_check_command,
+)
 
 
 def test_api_health_and_initial_state():
@@ -293,3 +299,33 @@ def test_youtube_chat_command_parsing_and_cooldown():
     # Immediate second request within 20s cooldown must be rejected
     second = listener.process_chat_message(f"!check {valid_mint}", "SpamUser")
     assert second is None
+
+
+@pytest.mark.asyncio
+async def test_youtube_ask_command_topic_lock_and_cooldown():
+    """f) Unit test for !ask topic filtering (off-topic ignored before Gemini) and 15s global cooldown."""
+    # Off-topic messages must be ignored BEFORE calling Gemini
+    assert parse_ask_command("hello everyone how is the weather today?") is None
+    assert parse_ask_command("!ask what is the capital of France?") is None
+
+    # On-topic !ask or Solana/RugCheck/Liquidity questions are accepted
+    assert parse_ask_command("!ask What is a honeypot on Solana?") == "What is a honeypot on Solana?"
+    assert parse_ask_command("How does liquidity lock work on Solana?") == "How does liquidity lock work on Solana?"
+
+    listener = YouTubeChatListener(cooldown_sec=20.0, ask_cooldown_sec=15.0)
+    first_ask = listener.process_ask_message("!ask What is a honeypot?", "@SolTrader")
+    assert first_ask == ("What is a honeypot?", "SolTrader")
+
+    # Immediate second !ask within 15s global cooldown must be rejected
+    second_ask = listener.process_ask_message("!ask How does liquidity lock work?", "@AnotherUser")
+    assert second_ask is None
+
+    # Direct call to generate_chat_ai_reply with off-topic question returns strict off-topic reply
+    off_topic_reply = await generate_chat_ai_reply("Who won the football match yesterday?")
+    assert off_topic_reply == OFF_TOPIC_STRICT_REPLY
+
+    # On-topic reply works cleanly with empty key fallback (< 25 words)
+    with patch.object(settings, "GEMINI_API_KEY", ""):
+        on_topic_reply = await generate_chat_ai_reply("What is a honeypot?")
+        assert "honeypot" in on_topic_reply.lower()
+        assert len(on_topic_reply.split()) <= 22

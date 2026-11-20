@@ -57,6 +57,7 @@ services:
       dockerfile: Dockerfile
     container_name: memecoin-scanner-streamer
     restart: unless-stopped
+    network_mode: "host"
     shm_size: "1gb"
     depends_on:
       - backend
@@ -64,6 +65,6 @@ services:
     env_file:
       - .env
     environment:
-      - FRONTEND_URL=${FRONTEND_URL:-http://frontend:80/?autoplay=1}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:4200/?autoplay=1}
       - YOUTUBE_STREAM_KEY=${YOUTUBE_STREAM_KEY:-}
       - YOUTUBE_RTMP_URL=${YOUTUBE_RTMP_URL:-rtmp://a.rtmp.youtube.com/live2}
