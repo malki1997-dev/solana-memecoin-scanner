@@ -91,4 +91,4 @@ jobs:
           echo "$VPS_SSH_KEY" > ~/.ssh/id_rsa
           chmod 600 ~/.ssh/id_rsa
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          ssh -i ~/.ssh/id_rsa "${VPS_USER}@${VPS_HOST}" "cd ~/memcoins && git fetch origin main && git reset --hard origin/main && sudo docker compose up -d --build --force-recreate"
+          ssh -i ~/.ssh/id_rsa "${VPS_USER}@${VPS_HOST}" "cd ~/memcoins && git fetch origin main && git reset --hard origin/main && sudo docker compose build --no-cache frontend backend streamer && sudo docker compose up -d --force-recreate && sudo docker image prune -f"
