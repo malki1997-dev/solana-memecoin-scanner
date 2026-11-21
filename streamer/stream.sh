@@ -12,6 +12,8 @@ YOUTUBE_RTMP_BASE="${YOUTUBE_RTMP_URL:-rtmp://a.rtmp.youtube.com/live2}"
 STREAM_KEY="${YOUTUBE_STREAM_KEY:-}"
 # 11 hours 45 minutes (42300 seconds) max per session to stay under YouTube's 12-hour VOD archiving limit
 MAX_STREAM_DURATION_SEC="${MAX_STREAM_DURATION_SEC:-42300}"
+ROTATION_PAUSE_SEC="${ROTATION_PAUSE_SEC:-180}"
+CRASH_RESTART_PAUSE_SEC="${CRASH_RESTART_PAUSE_SEC:-5}"
 
 echo "[streamer] Initializing 24/7 Solana Memecoin Live Streamer (1920x1080 @ 30fps, 11h45 cycle=${MAX_STREAM_DURATION_SEC}s)..."
 
@@ -117,6 +119,8 @@ while true; do
   fi
 
   echo "[streamer] Starting FFmpeg RTMP stream (max duration ${MAX_STREAM_DURATION_SEC}s / 11h45m) to ${YOUTUBE_RTMP_BASE}/****..."
+  STREAM_START_TS=$(date +%s)
+  FFMPEG_EXIT=0
   timeout --signal=TERM --kill-after=10 "$((MAX_STREAM_DURATION_SEC + 15))" \
     ffmpeg -hide_banner -loglevel info \
       -thread_queue_size 1024 \
@@ -128,8 +132,15 @@ while true; do
       -g 60 -keyint_min 60 \
       -c:a aac -b:a 128k -ar 44100 -ac 2 \
       -t "${MAX_STREAM_DURATION_SEC}" \
-      -f flv "${YOUTUBE_RTMP_BASE}/${STREAM_KEY}" || true
+      -f flv "${YOUTUBE_RTMP_BASE}/${STREAM_KEY}" || FFMPEG_EXIT=$?
 
-  echo "[streamer] FFmpeg session terminated cleanly. Waiting 10 seconds before starting a fresh YouTube Live stream session..."
-  sleep 10
+  STREAM_ELAPSED_SEC=$(( $(date +%s) - STREAM_START_TS ))
+
+  if (( STREAM_ELAPSED_SEC >= MAX_STREAM_DURATION_SEC - 30 )); then
+    echo "[streamer] Reached 11h45m (${MAX_STREAM_DURATION_SEC}s) max stream duration (elapsed=${STREAM_ELAPSED_SEC}s). Entering ${ROTATION_PAUSE_SEC}-second rotation pause so YouTube cleanly ends the current broadcast before starting a new one..."
+    sleep "${ROTATION_PAUSE_SEC}"
+  else
+    echo "[streamer] FFmpeg exited unexpectedly after ${STREAM_ELAPSED_SEC}s (exit=${FFMPEG_EXIT}). Fast-restarting in ${CRASH_RESTART_PAUSE_SEC} seconds..."
+    sleep "${CRASH_RESTART_PAUSE_SEC}"
+  fi
 done
