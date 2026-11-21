@@ -14,6 +14,8 @@ STREAM_KEY="${YOUTUBE_STREAM_KEY:-}"
 MAX_STREAM_DURATION_SEC="${MAX_STREAM_DURATION_SEC:-42300}"
 ROTATION_PAUSE_SEC="${ROTATION_PAUSE_SEC:-180}"
 CRASH_RESTART_PAUSE_SEC="${CRASH_RESTART_PAUSE_SEC:-5}"
+BG_MUSIC_FILE="${BG_MUSIC_FILE:-/app/bg-music.mp3}"
+BG_MUSIC_VOLUME="${BG_MUSIC_VOLUME:-0.12}"
 
 echo "[streamer] Initializing 24/7 Solana Memecoin Live Streamer (1920x1080 @ 30fps, 11h45 cycle=${MAX_STREAM_DURATION_SEC}s)..."
 
@@ -121,18 +123,38 @@ while true; do
   echo "[streamer] Starting FFmpeg RTMP stream (max duration ${MAX_STREAM_DURATION_SEC}s / 11h45m) to ${YOUTUBE_RTMP_BASE}/****..."
   STREAM_START_TS=$(date +%s)
   FFMPEG_EXIT=0
-  timeout --signal=TERM --kill-after=10 "$((MAX_STREAM_DURATION_SEC + 15))" \
-    ffmpeg -hide_banner -loglevel info \
-      -thread_queue_size 1024 \
-      -f x11grab -video_size 1920x1080 -framerate 30 -draw_mouse 0 -i :99.0 \
-      -thread_queue_size 1024 \
-      -f pulse -i virtual_speaker.monitor \
-      -c:v libx264 -preset veryfast -pix_fmt yuv420p -r 30 \
-      -b:v 4500k -maxrate 4500k -bufsize 9000k \
-      -g 60 -keyint_min 60 \
-      -c:a aac -b:a 128k -ar 44100 -ac 2 \
-      -t "${MAX_STREAM_DURATION_SEC}" \
-      -f flv "${YOUTUBE_RTMP_BASE}/${STREAM_KEY}" || FFMPEG_EXIT=$?
+
+  if [[ -f "${BG_MUSIC_FILE}" ]]; then
+    echo "[streamer] Mixing local background music (${BG_MUSIC_FILE} at volume=${BG_MUSIC_VOLUME}) with PulseAudio virtual_speaker.monitor..."
+    timeout --signal=TERM --kill-after=10 "$((MAX_STREAM_DURATION_SEC + 15))" \
+      ffmpeg -hide_banner -loglevel info \
+        -thread_queue_size 1024 \
+        -f x11grab -video_size 1920x1080 -framerate 30 -draw_mouse 0 -i :99.0 \
+        -thread_queue_size 1024 \
+        -f pulse -i virtual_speaker.monitor \
+        -stream_loop -1 -i "${BG_MUSIC_FILE}" \
+        -filter_complex "[2:a]volume=${BG_MUSIC_VOLUME}[bgm];[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]" \
+        -map 0:v -map "[aout]" \
+        -c:v libx264 -preset veryfast -pix_fmt yuv420p -r 30 \
+        -b:v 4500k -maxrate 4500k -bufsize 9000k \
+        -g 60 -keyint_min 60 \
+        -c:a aac -b:a 128k -ar 44100 -ac 2 \
+        -t "${MAX_STREAM_DURATION_SEC}" \
+        -f flv "${YOUTUBE_RTMP_BASE}/${STREAM_KEY}" || FFMPEG_EXIT=$?
+  else
+    timeout --signal=TERM --kill-after=10 "$((MAX_STREAM_DURATION_SEC + 15))" \
+      ffmpeg -hide_banner -loglevel info \
+        -thread_queue_size 1024 \
+        -f x11grab -video_size 1920x1080 -framerate 30 -draw_mouse 0 -i :99.0 \
+        -thread_queue_size 1024 \
+        -f pulse -i virtual_speaker.monitor \
+        -c:v libx264 -preset veryfast -pix_fmt yuv420p -r 30 \
+        -b:v 4500k -maxrate 4500k -bufsize 9000k \
+        -g 60 -keyint_min 60 \
+        -c:a aac -b:a 128k -ar 44100 -ac 2 \
+        -t "${MAX_STREAM_DURATION_SEC}" \
+        -f flv "${YOUTUBE_RTMP_BASE}/${STREAM_KEY}" || FFMPEG_EXIT=$?
+  fi
 
   STREAM_ELAPSED_SEC=$(( $(date +%s) - STREAM_START_TS ))
 

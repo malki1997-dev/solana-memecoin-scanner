@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
+COPY bg-music.mp3 /app/bg-music.mp3
 COPY stream.sh /app/stream.sh
 RUN sed -i 's/\r$//' /app/stream.sh && chmod +x /app/stream.sh
 

@@ -43,6 +43,7 @@ yarn-error.log*
 # GENERATED AUDIO / TTS CACHE & LOGS
 # ==========================================================
 *.mp3
+!streamer/bg-music.mp3
 *.wav
 *.log
 backend/static/audio/
