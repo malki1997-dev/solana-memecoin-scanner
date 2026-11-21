@@ -15,7 +15,7 @@ MAX_STREAM_DURATION_SEC="${MAX_STREAM_DURATION_SEC:-42300}"
 ROTATION_PAUSE_SEC="${ROTATION_PAUSE_SEC:-180}"
 CRASH_RESTART_PAUSE_SEC="${CRASH_RESTART_PAUSE_SEC:-5}"
 BG_MUSIC_FILE="${BG_MUSIC_FILE:-/app/bg-music.mp3}"
-BG_MUSIC_VOLUME="${BG_MUSIC_VOLUME:-0.12}"
+BG_MUSIC_VOLUME="${BG_MUSIC_VOLUME:-0.15}"
 
 echo "[streamer] Initializing 24/7 Solana Memecoin Live Streamer (1920x1080 @ 30fps, 11h45 cycle=${MAX_STREAM_DURATION_SEC}s)..."
 
@@ -125,7 +125,7 @@ while true; do
   FFMPEG_EXIT=0
 
   if [[ -f "${BG_MUSIC_FILE}" ]]; then
-    echo "[streamer] Mixing local background music (${BG_MUSIC_FILE} at volume=${BG_MUSIC_VOLUME}) with PulseAudio virtual_speaker.monitor..."
+    echo "[streamer] Mixing local background music (${BG_MUSIC_FILE} at volume=${BG_MUSIC_VOLUME}) with automatic sidechain ducking for Edge-TTS..."
     timeout --signal=TERM --kill-after=10 "$((MAX_STREAM_DURATION_SEC + 15))" \
       ffmpeg -hide_banner -loglevel info \
         -thread_queue_size 1024 \
@@ -133,7 +133,7 @@ while true; do
         -thread_queue_size 1024 \
         -f pulse -i virtual_speaker.monitor \
         -stream_loop -1 -i "${BG_MUSIC_FILE}" \
-        -filter_complex "[2:a]volume=${BG_MUSIC_VOLUME}[bgm];[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]" \
+        -filter_complex "[2:a]volume=${BG_MUSIC_VOLUME}[bgm];[1:a]asplit=2[voice][sc];[bgm][sc]sidechaincompress=threshold=0.003:ratio=16:attack=50:release=1200:makeup=1[bgm_ducked];[voice][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]" \
         -map 0:v -map "[aout]" \
         -c:v libx264 -preset veryfast -pix_fmt yuv420p -r 30 \
         -b:v 4500k -maxrate 4500k -bufsize 9000k \
