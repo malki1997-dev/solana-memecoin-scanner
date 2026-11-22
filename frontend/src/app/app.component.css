@@ -403,19 +403,34 @@
 }
 
 .ai-score-mini {
-  font-size: 9px;
-  font-weight: 800;
-  color: #94a3b8;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+  background: #0b1120;
+  border: 1px solid rgba(148, 163, 184, 0.55);
   border-radius: 4px;
   padding: 1px 6px;
 }
 
+.rug-badge.safe + .ai-score-mini {
+  border-color: rgba(16, 185, 129, 0.75);
+}
+
+.rug-badge.warn + .ai-score-mini {
+  border-color: rgba(245, 158, 11, 0.75);
+}
+
+.rug-badge.danger + .ai-score-mini {
+  border-color: rgba(239, 68, 68, 0.75);
+}
+
+.rug-badge.unverified + .ai-score-mini {
+  border-color: rgba(148, 163, 184, 0.65);
+}
+
 .ai-score-mini.high-score {
-  color: #14f195;
-  border-color: rgba(20, 241, 149, 0.55);
-  background: rgba(20, 241, 149, 0.12);
+  color: #ffffff;
+  background: #0b1120;
 }
 
 .col-token {
