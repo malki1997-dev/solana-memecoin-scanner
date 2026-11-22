@@ -251,11 +251,16 @@ async def health_check() -> dict[str, Any]:
 
 @app.get("/api/state")
 async def get_initial_state() -> dict[str, Any]:
+    focus = None
+    for candidate in (scanner.latest_audit, scanner.latest_safe_gem):
+        if candidate and not candidate.get("is_blocked"):
+            focus = candidate
+            break
+    if focus is None:
+        focus = next((t for t in scanner.tokens if not t.get("is_blocked")), None)
     return {
         "tokens": scanner.tokens,
-        "focus_token": scanner.latest_audit
-        or scanner.latest_safe_gem
-        or (scanner.tokens[0] if scanner.tokens else None),
+        "focus_token": focus,
         "latest_safe_gem": scanner.latest_safe_gem,
         "latest_audit": scanner.latest_audit,
         "news": news_bot.recent_news[:15],

@@ -145,9 +145,23 @@ def format_token_age(pair_created_at_ms: float | None) -> tuple[str, float | Non
 def _extract_top10_pct(summary_data: dict[str, Any]) -> float | None:
     top_holders = summary_data.get("topHolders")
     if isinstance(top_holders, list) and top_holders:
+        known_accounts = summary_data.get("knownAccounts") or {}
+        non_lp_holders = [
+            h
+            for h in top_holders
+            if isinstance(h, dict)
+            and not h.get("isLP")
+            and (
+                (known_accounts.get(h.get("owner") or h.get("address") or "") or {}).get(
+                    "type"
+                )
+                != "AMM"
+            )
+        ]
+        target_holders = non_lp_holders if non_lp_holders else top_holders
         total = 0.0
         found = False
-        for h in top_holders[:10]:
+        for h in target_holders[:10]:
             if isinstance(h, dict) and h.get("pct") is not None:
                 try:
                     total += float(h["pct"])
@@ -238,6 +252,13 @@ def classify_rugcheck_summary(
     freeze_enabled = bool(summary_data.get("freezeAuthority")) or freeze_flag_in_risks
     top10_pct = _extract_top10_pct(summary_data)
     raw_lp_locked = summary_data.get("lpLockedPct")
+    if raw_lp_locked is None and isinstance(summary_data.get("markets"), list):
+        for mkt in summary_data["markets"]:
+            if isinstance(mkt, dict):
+                lp_info = mkt.get("lp") or {}
+                if lp_info.get("lpLockedPct") is not None:
+                    raw_lp_locked = lp_info.get("lpLockedPct")
+                    break
     lp_locked_opt: float | None = (
         float(raw_lp_locked) if raw_lp_locked is not None else None
     )
@@ -650,14 +671,17 @@ class MemecoinScanner:
         if cached and (now - cached[0]) < 300:
             return cached[1]
 
-        url = f"{settings.RUGCHECK_BASE_URL}/v1/tokens/{mint}/report/summary"
+        report_url = f"{settings.RUGCHECK_BASE_URL}/v1/tokens/{mint}/report"
+        summary_url = f"{settings.RUGCHECK_BASE_URL}/v1/tokens/{mint}/report/summary"
         summary_data: dict[str, Any] | None = None
-        try:
-            resp = await client.get(url, timeout=6.0)
-            if resp.status_code == 200:
-                summary_data = resp.json()
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("RugCheck fetch failed for %s: %s", mint, exc)
+        for url in (report_url, summary_url):
+            try:
+                resp = await client.get(url, timeout=6.0)
+                if resp.status_code == 200:
+                    summary_data = resp.json()
+                    break
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("RugCheck fetch failed for %s (%s): %s", mint, url, exc)
 
         result = classify_rugcheck_summary(
             summary_data,
@@ -888,9 +912,11 @@ class MemecoinScanner:
                     else:
                         self.stats["unverified_count"] += 1
 
-                # Check if this is a newly discovered NO MAJOR FLAGS token
-                if token_payload["risk_status"] == "NO MAJOR FLAGS" and (
-                    is_first_seen or self.latest_safe_gem is None
+                # Check if this is a newly discovered NO MAJOR FLAGS token (never spotlight blocked tokens)
+                if (
+                    not token_payload.get("is_blocked")
+                    and token_payload["risk_status"] == "NO MAJOR FLAGS"
+                    and (is_first_seen or self.latest_safe_gem is None)
                 ):
                     if (
                         is_first_seen
@@ -921,15 +947,16 @@ class MemecoinScanner:
             merged.sort(key=lambda x: x.get("scanned_at", ""), reverse=True)
             self.tokens = merged[:40]
 
-            # If we don't have a focus token yet, pick the cleanest/highest liquidity token
+            # If we don't have a focus token yet, pick the cleanest non-blocked token
             if self.latest_safe_gem is None and self.tokens:
+                non_blocked = [t for t in self.tokens if not t.get("is_blocked")]
                 clean_candidates = [
-                    t for t in self.tokens if t.get("risk_status") == "NO MAJOR FLAGS"
+                    t for t in non_blocked if t.get("risk_status") == "NO MAJOR FLAGS"
                 ]
                 if clean_candidates:
                     self.latest_safe_gem = clean_candidates[0]
-                else:
-                    self.latest_safe_gem = self.tokens[0]
+                elif non_blocked:
+                    self.latest_safe_gem = non_blocked[0]
 
         except Exception as exc:  # noqa: BLE001
             logger.warning("Scan cycle error: %s", exc)

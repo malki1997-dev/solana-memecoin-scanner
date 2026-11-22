@@ -52,6 +52,7 @@ export interface MemecoinToken {
   risk_level: 'NO MAJOR FLAGS' | 'CAUTION' | 'HIGH RISK' | 'UNVERIFIED' | string;
   risk_score: number | null;
   data_quality?: 'FULL DATA' | 'PARTIAL DATA' | string;
+  is_blocked?: boolean;
   risk_reasons: string[];
   lp_locked_pct: number;
   checklist?: ChecklistItem[];
@@ -264,8 +265,9 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   private getTopSpotlightCandidates(): MemecoinToken[] {
-    if (!this.tokens.length) return [];
-    const scored = [...this.tokens].sort((a, b) => this.getAiScore(b) - this.getAiScore(a));
+    const eligible = this.tokens.filter(t => !t.is_blocked);
+    if (!eligible.length) return [];
+    const scored = [...eligible].sort((a, b) => this.getAiScore(b) - this.getAiScore(a));
     const cleanOrHigh = scored.filter(
       t => this.getStatusClass(t.risk_status || t.risk_level) === 'safe' || this.getAiScore(t) >= 70
     );
@@ -293,6 +295,7 @@ export class AppComponent implements OnInit, OnDestroy {
     for (const token of incomingTokens) {
       const isNew = !this.knownMints.has(token.mint);
       this.knownMints.add(token.mint);
+      if (token.is_blocked) continue;
 
       if (!isInitialSeed && isNew && this.getAiScore(token) >= this.HIGH_AI_SCORE_OVERRIDE_THRESHOLD) {
         if (!bestOverrideCandidate || this.getAiScore(token) > this.getAiScore(bestOverrideCandidate)) {
@@ -504,11 +507,13 @@ export class AppComponent implements OnInit, OnDestroy {
       minute: '2-digit',
       second: '2-digit'
     });
-    if (data.focus_token && !this.focusToken) {
+    if (data.focus_token && !data.focus_token.is_blocked && !this.focusToken) {
       this.setFocusToken(data.focus_token, false, false);
     } else if (!this.focusToken && this.tokens.length > 0) {
       const candidates = this.getTopSpotlightCandidates();
-      this.setFocusToken(candidates[0] || this.tokens[0], false, false);
+      if (candidates.length > 0) {
+        this.setFocusToken(candidates[0], false, false);
+      }
     }
 
     const combined: TickerItem[] = [];
@@ -551,7 +556,9 @@ export class AppComponent implements OnInit, OnDestroy {
           this.evaluateIncomingTokensForSpotlightOverride(this.tokens);
           if (!this.focusToken && this.tokens.length > 0) {
             const candidates = this.getTopSpotlightCandidates();
-            this.setFocusToken(candidates[0] || this.tokens[0], false, false);
+            if (candidates.length > 0) {
+              this.setFocusToken(candidates[0], false, false);
+            }
           } else if (this.focusToken) {
             // Keep spotlight metrics fresh if updated in latest scan
             const updatedFocus = this.tokens.find(t => t.mint === this.focusToken?.mint);
@@ -578,7 +585,7 @@ export class AppComponent implements OnInit, OnDestroy {
         if (msg.token) {
           this.knownMints.add(msg.token.mint);
           const score = this.getAiScore(msg.token);
-          if (score >= this.HIGH_AI_SCORE_OVERRIDE_THRESHOLD || !this.focusToken) {
+          if (!msg.token.is_blocked && (score >= this.HIGH_AI_SCORE_OVERRIDE_THRESHOLD || !this.focusToken)) {
             this.setFocusToken(msg.token, true, true);
           }
           this.playTtsAudio(msg.audio_url || msg.token.audio_url, msg.tts_text || msg.token.tts_text);
@@ -591,7 +598,9 @@ export class AppComponent implements OnInit, OnDestroy {
             msg.token.requested_by = msg.requested_by;
           }
           this.knownMints.add(msg.token.mint);
-          this.setFocusToken(msg.token, true, true);
+          if (!msg.token.is_blocked) {
+            this.setFocusToken(msg.token, true, true);
+          }
           this.playTtsAudio(msg.audio_url || msg.token.audio_url, msg.tts_text || msg.token.tts_text);
         }
         break;

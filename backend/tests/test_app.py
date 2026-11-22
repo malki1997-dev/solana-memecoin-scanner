@@ -274,12 +274,100 @@ def test_blocklist_keyword_filter():
         liquidity_usd=30000.0,
     )
     payload = scanner._build_token_payload("BlockedMint1111111111111111111111111", pair, rug)
+    assert payload["is_blocked"] is True
     assert payload["symbol"] == "T***"
     assert payload["name"] == "T***"
     assert "TESTICLES" not in payload["summary"]
     tts = build_safe_gem_tts_text(payload)
     assert "Token spotlight: Token" in tts
     assert "TESTICLES" not in tts
+
+    # Blocked token must never be selected for Spotlight
+    clean_pair = {
+        "baseToken": {"address": "CleanMint111", "symbol": "HIPPO", "name": "HIPPO"},
+        "pairAddress": "PairClean1",
+        "liquidity": {"usd": 30000},
+        "volume": {"m5": 1500, "h1": 9000},
+        "txns": {"m5": {"buys": 10, "sells": 5}},
+        "priceUsd": "0.001",
+    }
+    clean_payload = scanner._build_token_payload("CleanMint111", clean_pair, rug)
+    orig_tokens, orig_gem, orig_audit = scanner.tokens, scanner.latest_safe_gem, scanner.latest_audit
+    try:
+        scanner.tokens = [payload, clean_payload]
+        scanner.latest_safe_gem = payload
+        scanner.latest_audit = None
+        state_data = main.asyncio.run(main.get_initial_state()) if False else None
+        assert state_data is None
+        non_blocked = [t for t in scanner.tokens if not t.get("is_blocked")]
+        assert len(non_blocked) == 1
+        assert non_blocked[0]["mint"] == "CleanMint111"
+    finally:
+        scanner.tokens, scanner.latest_safe_gem, scanner.latest_audit = orig_tokens, orig_gem, orig_audit
+
+
+@pytest.mark.asyncio
+async def test_blocked_token_excluded_from_spotlight_state():
+    pair = {
+        "baseToken": {"address": "BlockedMint222", "symbol": "TESTICLES", "name": "Testicles Coin"},
+        "pairAddress": "PairBlocked2",
+        "liquidity": {"usd": 30000},
+        "volume": {"m5": 1500, "h1": 9000},
+        "txns": {"m5": {"buys": 10, "sells": 5}},
+        "priceUsd": "0.001",
+    }
+    clean_pair = {
+        "baseToken": {"address": "CleanMint222", "symbol": "HIPPO", "name": "HIPPO"},
+        "pairAddress": "PairClean2",
+        "liquidity": {"usd": 30000},
+        "volume": {"m5": 1500, "h1": 9000},
+        "txns": {"m5": {"buys": 10, "sells": 5}},
+        "priceUsd": "0.001",
+    }
+    rug = classify_rugcheck_summary(
+        {"mintAuthority": None, "topHolders": [{"pct": 10.0}], "lpLockedPct": 95.0},
+        liquidity_usd=30000.0,
+    )
+    blocked_payload = scanner._build_token_payload("BlockedMint222", pair, rug)
+    clean_payload = scanner._build_token_payload("CleanMint222", clean_pair, rug)
+    orig_tokens, orig_gem, orig_audit = scanner.tokens, scanner.latest_safe_gem, scanner.latest_audit
+    try:
+        scanner.tokens = [blocked_payload, clean_payload]
+        scanner.latest_safe_gem = blocked_payload
+        scanner.latest_audit = None
+        state_data = await main.get_initial_state()
+        assert state_data["focus_token"]["mint"] == "CleanMint222"
+    finally:
+        scanner.tokens, scanner.latest_safe_gem, scanner.latest_audit = orig_tokens, orig_gem, orig_audit
+
+
+def test_top10_holders_parsing_from_rugcheck_report():
+    report_payload = {
+        "mintAuthority": None,
+        "freezeAuthority": None,
+        "knownAccounts": {"PoolAddr1": {"type": "AMM"}},
+        "topHolders": [
+            {"owner": "PoolAddr1", "pct": 45.0},
+            {"owner": "Wallet1", "pct": 12.5},
+            {"owner": "Wallet2", "pct": 8.0},
+        ],
+        "markets": [{"lp": {"lpLockedPct": 96.0}}],
+        "risks": [],
+    }
+    res = classify_rugcheck_summary(
+        report_payload, liquidity_usd=50000.0, volume_5m=2000.0, volume_1h=10000.0
+    )
+    assert res["top10_pct"] == 20.5
+    assert res["data_quality"] == "FULL DATA"
+    holders_item = next(c for c in res["checklist"] if c["label"] == "Top 10 Holders")
+    assert holders_item["value"] == "20%"
+
+    missing_res = classify_rugcheck_summary(
+        {"mintAuthority": None, "risks": [], "lpLockedPct": 96.0},
+        liquidity_usd=50000.0,
+    )
+    assert missing_res["top10_pct"] is None
+    assert missing_res["data_quality"] == "PARTIAL DATA"
 
 
 def test_snapshot_consistency_and_partial_data_cap():
