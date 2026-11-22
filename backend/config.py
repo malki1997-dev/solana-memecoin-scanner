@@ -50,6 +50,9 @@ class Settings:
         else _raw_yt_stream_key
     )
     YOUTUBE_CHECK_COOLDOWN_SEC: int = int(os.getenv("YOUTUBE_CHECK_COOLDOWN_SEC", "20"))
+    # Official YouTube Data API v3 (comma-separated keys allowed for quota rotation)
+    YOUTUBE_API_KEY: str = os.getenv("YOUTUBE_API_KEY", "").strip()
+    YOUTUBE_CHAT_POLL_SECONDS: float = float(os.getenv("YOUTUBE_CHAT_POLL_SECONDS", "45"))
     RSS_FALLBACK_URL: str = os.getenv(
         "RSS_FALLBACK_URL", "https://cointelegraph.com/rss"
     )
