@@ -192,10 +192,13 @@ def classify_rugcheck_summary(
         score -= 5
         holders_item = {"label": "Top 10 Holders", "value": "N/A", "status": "warn"}
     elif top10_pct >= 70.0:
-        score -= 25
+        score -= 30
         holders_item = {"label": "Top 10 Holders", "value": f"{top10_pct:.0f}%", "status": "danger"}
+    elif top10_pct >= 50.0:
+        score -= 22
+        holders_item = {"label": "Top 10 Holders", "value": f"{top10_pct:.0f}%", "status": "warn"}
     elif top10_pct >= 45.0:
-        score -= 12
+        score -= 15
         holders_item = {"label": "Top 10 Holders", "value": f"{top10_pct:.0f}%", "status": "warn"}
     else:
         holders_item = {"label": "Top 10 Holders", "value": f"{top10_pct:.0f}%", "status": "ok"}
@@ -215,7 +218,9 @@ def classify_rugcheck_summary(
         liq_item = {"label": "Liquidity", "value": liq_str, "status": "ok"}
 
     if lp_locked < 50.0 and liquidity_usd < 50000:
-        score -= 10
+        score -= 12
+    elif lp_locked < 80.0:
+        score -= 8
 
     # 5. Token Age & Volume
     if age_min is None:

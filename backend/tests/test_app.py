@@ -283,10 +283,17 @@ async def test_scan_once_and_check_with_mocks():
         }
     ]
     fake_rug = {
-        "risk_level": "SAFE",
-        "risk_score": 10,
-        "risk_reasons": ["✅ No critical contract risk detected"],
+        "risk_status": "NO MAJOR FLAGS",
+        "risk_level": "NO MAJOR FLAGS",
+        "risk_score": 92,
+        "risk_reasons": ["✅ No major contract or liquidity flags detected"],
         "lp_locked_pct": 99.0,
+        "checklist": [
+            {"label": "Mint Authority", "value": "Disabled", "status": "ok"},
+            {"label": "Top 10 Holders", "value": "15%", "status": "ok"},
+            {"label": "Liquidity", "value": "$64.0K", "status": "ok"},
+            {"label": "Token Age", "value": "1h", "status": "ok"},
+        ],
     }
 
     with (
@@ -327,7 +334,7 @@ async def test_scan_once_and_check_with_mocks():
         assert len(result["tokens"]) == 1
         assert result["tokens"][0]["symbol"] == "MOCKSOL"
         assert result["tokens"][0]["ai_verdict"] == "Mocked Bloomberg AI verdict."
-        assert "New safe gem detected: MOCKSOL" in build_safe_gem_tts_text(
+        assert "Token spotlight: MOCKSOL" in build_safe_gem_tts_text(
             result["tokens"][0]
         )
         assert "Audit complete for MOCKSOL" in build_audit_tts_text(result["tokens"][0])
