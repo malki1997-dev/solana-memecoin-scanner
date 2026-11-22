@@ -113,8 +113,9 @@
               <span
                 class="ai-score-mini mono"
                 [class.high-score]="!isUnverified(t) && getAiScore(t) >= HIGH_AI_SCORE_OVERRIDE_THRESHOLD"
+                [title]="t.data_quality === 'PARTIAL DATA' ? 'Partial data' : ''"
               >
-                {{ isUnverified(t) ? 'N/A' : 'SCORE ' + getAiScore(t) }}
+                {{ isUnverified(t) ? 'N/A' : 'SCORE ' + getAiScore(t) }}{{ !isUnverified(t) && t.data_quality === 'PARTIAL DATA' ? '*' : '' }}
               </span>
             </div>
 

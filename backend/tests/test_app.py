@@ -207,7 +207,7 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
         ) as mock_post,
     ):
         verdict_ok = await generate_ai_verdict(sample_token_ok)
-        assert "$52,000" in verdict_ok
+        assert "$52.0K" in verdict_ok
         assert "Order flow shows active buyer participation with locked liquidity." in verdict_ok
         # Second call for same mint uses cached qualitative note without calling API again
         verdict_cached = await generate_ai_verdict(sample_token_ok)
@@ -283,39 +283,54 @@ def test_blocklist_keyword_filter():
 
 
 def test_snapshot_consistency_and_partial_data_cap():
-    # Cap: missing top10_pct -> score <= 80 and data_quality == "PARTIAL DATA"
+    # format_usd shared formatter rules (round half up)
+    assert scanner_module.format_usd(12470) == "$12.5K"
+    assert scanner_module.format_usd(12400) == "$12.4K"
+    assert scanner_module.format_usd(547) == "$547"
+    assert scanner_module.format_usd(1_250_000) == "$1.3M"
+    assert scanner_module.format_usd(999.6) == "$1000"
+
+    # Cap: missing top10_pct -> score <= 80, data_quality == "PARTIAL DATA", no green check
     partial_rug = classify_rugcheck_summary(
         {"mintAuthority": None, "risks": [], "lpLockedPct": 99.0},
-        liquidity_usd=60000.0,
+        liquidity_usd=12470.0,
         volume_5m=1000.0,
         volume_1h=5000.0,
     )
     assert partial_rug["risk_score"] <= 80
     assert partial_rug["data_quality"] == "PARTIAL DATA"
+    assert not any("No major contract" in r for r in partial_rug["risk_reasons"])
+    assert any("Partial data: Top 10 Holders unavailable" in r for r in partial_rug["risk_reasons"])
 
     # Full data -> no cap
     full_rug = classify_rugcheck_summary(
         {"mintAuthority": None, "topHolders": [{"pct": 15.0}], "risks": [], "lpLockedPct": 99.0},
-        liquidity_usd=60000.0,
+        liquidity_usd=12470.0,
         volume_5m=1000.0,
         volume_1h=5000.0,
     )
     assert full_rug["risk_score"] > 80
     assert full_rug["data_quality"] == "FULL DATA"
 
-    # Snapshot consistency: stat box values == summary values
-    pair = {
+    # Snapshot consistency: stat box == checklist == summary liquidity string
+    pair_partial = {
         "baseToken": {"address": "SnapMint111", "symbol": "SNAP", "name": "Snap Token"},
         "pairAddress": "PairSnap",
-        "liquidity": {"usd": 57600},
+        "liquidity": {"usd": 12470},
         "volume": {"m5": 547, "h1": 57600},
         "txns": {"m5": {"buys": 31, "sells": 27}},
         "priceUsd": "0.002",
     }
-    payload = scanner._build_token_payload("SnapMint111", pair, full_rug)
-    assert "$547 in 5m volume" in payload["summary"]
-    assert "$57,600 1h" in payload["summary"]
-    assert "31 buys and 27 sells" in payload["summary"]
+    partial_payload = scanner._build_token_payload("SnapMint111", pair_partial, partial_rug)
+    assert "$12.5K in pool liquidity" in partial_payload["summary"]
+    assert "$547 in 5m volume ($57.6K 1h)" in partial_payload["summary"]
+    assert "31 buys and 27 sells" in partial_payload["summary"]
+    assert "Partial data: Top 10 Holders unavailable." in partial_payload["summary"]
+    liq_checklist = next(c for c in partial_payload["checklist"] if c["label"] == "Liquidity")
+    assert liq_checklist["value"] == scanner_module.format_usd(partial_payload["liquidity_usd"])
+
+    full_payload = scanner._build_token_payload("SnapMint111", pair_partial, full_rug)
+    assert "Partial data" not in full_payload["summary"]
 
 
 @pytest.mark.asyncio

@@ -981,9 +981,10 @@ export class AppComponent implements OnInit, OnDestroy {
 
   formatUsd(val: number | undefined | null): string {
     const n = Number(val || 0);
-    if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
-    if (n >= 1_000) return `$${(n / 1_000).toFixed(1)}K`;
-    return `$${n.toFixed(0)}`;
+    if (n <= 0) return '$0';
+    if (n >= 1_000_000) return `$${(Math.round((n / 1_000_000) * 10) / 10).toFixed(1)}M`;
+    if (n >= 1_000) return `$${(Math.round((n / 1_000) * 10) / 10).toFixed(1)}K`;
+    return `$${Math.round(n)}`;
   }
 
   formatPrice(val: number | undefined | null): string {

@@ -4,8 +4,9 @@ import logging
 import re
 import time
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ class TokenSnapshot:
     risk_score: int | None
     data_quality: str
     fetched_at: str
+    missing_fields: tuple[str, ...] = field(default_factory=tuple)
     is_blocked: bool = False
 
 BANNED_AI_WORDS: tuple[str, ...] = (
@@ -102,14 +104,24 @@ def validate_ai_summary(text: str) -> bool:
     return not any(pat.search(text) for pat in _BANNED_WORD_PATTERNS)
 
 
-def format_compact_usd(val: float) -> str:
+def format_usd(value: float | None) -> str:
+    """Shared USD formatter: >=1M -> $1.2M, >=1K -> $12.5K (round half up), <1K -> $547."""
+    val = float(value or 0.0)
+    if val <= 0:
+        return "$0"
+    d = Decimal(str(val))
     if val >= 1_000_000:
-        return f"${val / 1_000_000:.2f}M"
+        rounded = (d / Decimal(1000000)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        return f"${rounded}M"
     if val >= 1_000:
-        return f"${val / 1_000:.1f}K"
-    if val > 0:
-        return f"${val:,.0f}"
-    return "$0"
+        rounded = (d / Decimal(1000)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        return f"${rounded}K"
+    rounded = d.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    return f"${rounded}"
+
+
+def format_compact_usd(val: float) -> str:
+    return format_usd(val)
 
 
 def format_token_age(pair_created_at_ms: float | None) -> tuple[str, float | None]:
@@ -301,6 +313,13 @@ def classify_rugcheck_summary(
 
     risk_score = max(0, min(100, round(score)))
 
+    _field_labels = {
+        "top10_pct": "Top 10 Holders",
+        "lp_locked_pct": "LP Locked",
+        "liquidity_usd": "Liquidity",
+        "mint_authority": "Mint Authority",
+        "age_minutes": "Token Age",
+    }
     important_values: dict[str, Any] = {
         "top10_pct": top10_pct,
         "lp_locked_pct": lp_locked_opt,
@@ -308,10 +327,13 @@ def classify_rugcheck_summary(
         "mint_authority": mint_enabled,
         "age_minutes": age_min,
     }
-    has_missing_important = any(
-        important_values.get(field) is None for field in settings.IMPORTANT_TOKEN_FIELDS
-    )
-    if has_missing_important:
+    missing_keys = [
+        field
+        for field in settings.IMPORTANT_TOKEN_FIELDS
+        if important_values.get(field) is None
+    ]
+    missing_fields = tuple(_field_labels.get(f, f) for f in missing_keys)
+    if missing_keys:
         data_quality = "PARTIAL DATA"
         risk_score = min(risk_score, settings.PARTIAL_DATA_SCORE_CAP)
     else:
@@ -327,18 +349,24 @@ def classify_rugcheck_summary(
         risk_status = "NO MAJOR FLAGS"
 
     if not reasons:
-        if risk_status == "NO MAJOR FLAGS":
+        if data_quality == "PARTIAL DATA":
+            reasons = [f"⚠️ Partial data: {', '.join(missing_fields)} unavailable"]
+        elif risk_status == "NO MAJOR FLAGS":
             reasons = ["✅ No major contract or liquidity flags detected"]
         elif risk_status == "CAUTION":
             reasons = ["⚠️ Moderate risk flags: verify liquidity and holder spread"]
         else:
             reasons = ["🚨 High risk flags detected in contract or liquidity"]
+    elif data_quality == "PARTIAL DATA":
+        reasons = [r for r in reasons if "No major contract" not in r]
+        reasons.insert(0, f"⚠️ Partial data: {', '.join(missing_fields)} unavailable")
 
     return {
         "risk_status": risk_status,
         "risk_level": risk_status,
         "risk_score": risk_score,
         "data_quality": data_quality,
+        "missing_fields": list(missing_fields),
         "top10_pct": top10_pct,
         "mint_authority": mint_enabled,
         "age_minutes": age_min,
@@ -361,18 +389,28 @@ def format_spoken_price(price: float) -> str:
 
 
 def build_snapshot_summary(snapshot: TokenSnapshot, extra_note: str = "") -> str:
-    """Builds the summary strictly from TokenSnapshot numbers (single source of truth)."""
+    """Builds the summary strictly from TokenSnapshot numbers using shared format_usd."""
     if snapshot.risk_status == "UNVERIFIED" or snapshot.liquidity_usd <= 0:
         return "Insufficient on-chain data for automated risk scan."
 
     score_str = f"{snapshot.risk_score}/100" if snapshot.risk_score is not None else "N/A"
     lp_val = snapshot.lp_locked_pct if snapshot.lp_locked_pct is not None else 0.0
+    liq_str = format_usd(snapshot.liquidity_usd)
+    vol5m_str = format_usd(snapshot.vol5m)
+    vol1h_str = format_usd(snapshot.vol1h)
     base = (
-        f"${snapshot.symbol} has ${snapshot.liquidity_usd:,.0f} in pool liquidity, "
-        f"${snapshot.vol5m:,.0f} in 5m volume (${snapshot.vol1h:,.0f} 1h), "
+        f"${snapshot.symbol} has {liq_str} in pool liquidity, "
+        f"{vol5m_str} in 5m volume ({vol1h_str} 1h), "
         f"with {snapshot.buys5m} buys and {snapshot.sells5m} sells. "
         f"Automated scan status: {snapshot.risk_status} ({score_str}, {lp_val:.0f}% LP locked)."
     )
+    if snapshot.data_quality == "PARTIAL DATA":
+        missing_str = (
+            ", ".join(snapshot.missing_fields)
+            if snapshot.missing_fields
+            else "key on-chain fields"
+        )
+        base = f"{base} Partial data: {missing_str} unavailable."
     note = extra_note.strip()
     if note and not re.search(r"\d", note) and validate_ai_summary(note):
         return f"{base} {note}"
@@ -404,6 +442,7 @@ def _snapshot_from_dict(token_data: dict[str, Any]) -> TokenSnapshot:
         risk_score=token_data.get("risk_score"),
         data_quality=str(token_data.get("data_quality") or "FULL DATA"),
         fetched_at=str(token_data.get("scanned_at") or datetime.now(UTC).isoformat()),
+        missing_fields=tuple(token_data.get("missing_fields") or ()),
         is_blocked=bool(token_data.get("is_blocked", False)),
     )
 
@@ -710,6 +749,7 @@ class MemecoinScanner:
             risk_score=rug_info["risk_score"],
             data_quality=rug_info.get("data_quality", "FULL DATA"),
             fetched_at=fetched_at,
+            missing_fields=tuple(rug_info.get("missing_fields") or ()),
             is_blocked=blocked,
         )
 
@@ -735,6 +775,7 @@ class MemecoinScanner:
             "risk_level": rug_info["risk_level"],
             "risk_score": snapshot.risk_score,
             "data_quality": snapshot.data_quality,
+            "missing_fields": list(snapshot.missing_fields),
             "top10_pct": snapshot.top10_pct,
             "mint_authority": snapshot.mint_authority,
             "age_minutes": snapshot.age_minutes,
