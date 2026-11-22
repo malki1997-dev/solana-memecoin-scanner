@@ -369,6 +369,17 @@ def test_top10_holders_parsing_from_rugcheck_report():
     assert missing_res["data_quality"] == "PARTIAL DATA"
 
 
+def pair_snapshot_stub():
+    return {
+        "baseToken": {"address": "SnapMint111", "symbol": "SNAP", "name": "Snap Token"},
+        "pairAddress": "PairSnap",
+        "liquidity": {"usd": 12470},
+        "volume": {"m5": 547, "h1": 57600},
+        "txns": {"m5": {"buys": 31, "sells": 27}},
+        "priceUsd": "0.002",
+    }
+
+
 def test_snapshot_consistency_and_partial_data_cap():
     # format_usd shared formatter rules (round half up)
     assert scanner_module.format_usd(12470) == "$12.5K"
@@ -397,7 +408,22 @@ def test_snapshot_consistency_and_partial_data_cap():
         volume_1h=5000.0,
     )
     assert full_rug["risk_score"] > 80
+    assert full_rug["risk_score"] <= scanner_module.MAX_SCORE
+    assert scanner_module.MAX_SCORE == 90
     assert full_rug["data_quality"] == "FULL DATA"
+
+    # Checklist liquidity must follow the snapshot even if rug_info was built from stale liquidity
+    stale_rug = classify_rugcheck_summary(
+        {"mintAuthority": None, "topHolders": [{"pct": 15.0}], "risks": [], "lpLockedPct": 99.0},
+        liquidity_usd=10800.0,
+        volume_5m=1000.0,
+        volume_1h=5000.0,
+    )
+    stale_payload = scanner._build_token_payload(
+        "SnapMint111", {**pair_snapshot_stub(), "liquidity": {"usd": 10200}}, stale_rug
+    )
+    stale_liq = next(c for c in stale_payload["checklist"] if c["label"] == "Liquidity")
+    assert stale_liq["value"] == scanner_module.format_usd(stale_payload["liquidity_usd"]) == "$10.2K"
 
     # Snapshot consistency: stat box == checklist == summary liquidity string
     pair_partial = {

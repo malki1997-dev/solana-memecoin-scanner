@@ -120,6 +120,9 @@ def format_usd(value: float | None) -> str:
     return f"${rounded}"
 
 
+MAX_SCORE = 90  # global cap on final risk score
+
+
 def format_compact_usd(val: float) -> str:
     return format_usd(val)
 
@@ -359,6 +362,7 @@ def classify_rugcheck_summary(
         risk_score = min(risk_score, settings.PARTIAL_DATA_SCORE_CAP)
     else:
         data_quality = "FULL DATA"
+    risk_score = min(risk_score, MAX_SCORE)
 
     checklist = [mint_item, holders_item, liq_item, age_item]
 
@@ -805,7 +809,12 @@ class MemecoinScanner:
             "age_minutes": snapshot.age_minutes,
             "risk_reasons": rug_info["risk_reasons"],
             "lp_locked_pct": rug_info["lp_locked_pct"],
-            "checklist": rug_info.get("checklist") or [],
+            "checklist": [
+                {**item, "value": format_usd(snapshot.liquidity_usd)}
+                if item.get("label") == "Liquidity"
+                else dict(item)
+                for item in (rug_info.get("checklist") or [])
+            ],
             "pair_created_at": pair.get("pairCreatedAt"),
             "scanned_at": snapshot.fetched_at,
         }

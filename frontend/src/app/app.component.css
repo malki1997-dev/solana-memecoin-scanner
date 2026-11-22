@@ -1152,7 +1152,9 @@
 .ai-title-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
 }
 
 .ai-verdict-title {
@@ -1176,6 +1178,9 @@
   border-radius: 999px;
   letter-spacing: 0.03em;
   white-space: nowrap;
+  flex: 0 1 auto;
+  margin-left: 0;
+  position: static;
   animation: pulseGlow 1.5s infinite ease-in-out;
 }
 
