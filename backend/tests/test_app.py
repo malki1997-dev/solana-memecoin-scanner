@@ -181,7 +181,7 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
         assert "92/100" in verdict_err
         mock_post.assert_called_once()
 
-    # Case 3: GEMINI_API_KEY present and mocked 200 response with clean factual summary -> returns & caches
+    # Case 3: GEMINI_API_KEY present and mocked 200 response with number-free qualitative note
     scanner_module._ai_verdict_cache.clear()
     sample_token_ok = dict(sample_token, mint="MintSuccessTest333333333333333333333")
     mock_response = MagicMock()
@@ -193,7 +193,7 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
                 "content": {
                     "parts": [
                         {
-                            "text": "SOLAI trades with $52,000 in liquidity and 95 buys vs 25 sells over 5m."
+                            "text": "Order flow shows active buyer participation with locked liquidity."
                         }
                     ]
                 }
@@ -207,7 +207,9 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
         ) as mock_post,
     ):
         verdict_ok = await generate_ai_verdict(sample_token_ok)
-        assert "SOLAI trades with $52,000 in liquidity" in verdict_ok
+        assert "$52,000" in verdict_ok
+        assert "Order flow shows active buyer participation with locked liquidity." in verdict_ok
+        # Second call for same mint uses cached qualitative note without calling API again
         verdict_cached = await generate_ai_verdict(sample_token_ok)
         assert verdict_cached == verdict_ok
         assert mock_post.call_count == 1
@@ -250,8 +252,70 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
 
 
 def test_blocklist_keyword_filter():
-    assert scanner_module.is_token_blocked("NSFW Coin", "NSFW") is True
-    assert scanner_module.is_token_blocked("Clean Sol Token", "CSOL") is False
+    assert scanner_module.is_blocked("Testicles Coin", "TESTICLES") is True
+    assert scanner_module.is_blocked("HIPPO", "HIPPO") is False
+    assert scanner_module.is_blocked("Moon Cat", "MCAT") is False
+
+    # Blocked token stays in data with masked name/symbol and "Token" in TTS
+    pair = {
+        "baseToken": {
+            "address": "BlockedMint1111111111111111111111111",
+            "symbol": "TESTICLES",
+            "name": "Testicles Coin",
+        },
+        "pairAddress": "PairBlocked1",
+        "liquidity": {"usd": 30000},
+        "volume": {"m5": 1500, "h1": 9000},
+        "txns": {"m5": {"buys": 10, "sells": 5}},
+        "priceUsd": "0.001",
+    }
+    rug = classify_rugcheck_summary(
+        {"mintAuthority": None, "topHolders": [{"pct": 10.0}], "lpLockedPct": 95.0},
+        liquidity_usd=30000.0,
+    )
+    payload = scanner._build_token_payload("BlockedMint1111111111111111111111111", pair, rug)
+    assert payload["symbol"] == "T***"
+    assert payload["name"] == "T***"
+    assert "TESTICLES" not in payload["summary"]
+    tts = build_safe_gem_tts_text(payload)
+    assert "Token spotlight: Token" in tts
+    assert "TESTICLES" not in tts
+
+
+def test_snapshot_consistency_and_partial_data_cap():
+    # Cap: missing top10_pct -> score <= 80 and data_quality == "PARTIAL DATA"
+    partial_rug = classify_rugcheck_summary(
+        {"mintAuthority": None, "risks": [], "lpLockedPct": 99.0},
+        liquidity_usd=60000.0,
+        volume_5m=1000.0,
+        volume_1h=5000.0,
+    )
+    assert partial_rug["risk_score"] <= 80
+    assert partial_rug["data_quality"] == "PARTIAL DATA"
+
+    # Full data -> no cap
+    full_rug = classify_rugcheck_summary(
+        {"mintAuthority": None, "topHolders": [{"pct": 15.0}], "risks": [], "lpLockedPct": 99.0},
+        liquidity_usd=60000.0,
+        volume_5m=1000.0,
+        volume_1h=5000.0,
+    )
+    assert full_rug["risk_score"] > 80
+    assert full_rug["data_quality"] == "FULL DATA"
+
+    # Snapshot consistency: stat box values == summary values
+    pair = {
+        "baseToken": {"address": "SnapMint111", "symbol": "SNAP", "name": "Snap Token"},
+        "pairAddress": "PairSnap",
+        "liquidity": {"usd": 57600},
+        "volume": {"m5": 547, "h1": 57600},
+        "txns": {"m5": {"buys": 31, "sells": 27}},
+        "priceUsd": "0.002",
+    }
+    payload = scanner._build_token_payload("SnapMint111", pair, full_rug)
+    assert "$547 in 5m volume" in payload["summary"]
+    assert "$57,600 1h" in payload["summary"]
+    assert "31 buys and 27 sells" in payload["summary"]
 
 
 @pytest.mark.asyncio

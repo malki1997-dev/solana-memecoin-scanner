@@ -190,8 +190,9 @@ class NewsBot:
             self._seen_whale_keys[mint] = now
 
         amount_usd = round(volume_5m)
+        spoken_symbol = "Token" if token.get("is_blocked") else symbol
         tts_text = (
-            f"Whale alert on {symbol}! "
+            f"Whale alert on {spoken_symbol}! "
             f"A massive buy order of {amount_usd} dollars just hit the pool."
         )
 

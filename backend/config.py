@@ -81,6 +81,14 @@ class Settings:
         if kw.strip()
     ]
 
+    # Missing-data score cap & required important fields
+    PARTIAL_DATA_SCORE_CAP: int = 80
+    IMPORTANT_TOKEN_FIELDS: ClassVar[tuple[str, ...]] = (
+        "top10_pct",
+        "lp_locked_pct",
+        "liquidity_usd",
+    )
+
     # Audio / TTS
     TTS_VOICE: str = os.getenv("TTS_VOICE", "en-US-BrianNeural")
     TTS_RATE: str = os.getenv("TTS_RATE", "-10%")

@@ -340,7 +340,10 @@
               class="focus-rug-pill"
               [ngClass]="getStatusClass(ft.risk_status || ft.risk_level)"
             >
-              <span class="rug-status-text">{{ getBadgeLabel(ft.risk_status || ft.risk_level) }}</span>
+              <span class="rug-status-text">
+                {{ getBadgeLabel(ft.risk_status || ft.risk_level) }}
+                <span *ngIf="ft.data_quality === 'PARTIAL DATA'" class="partial-data-tag">• PARTIAL DATA</span>
+              </span>
               <span class="rug-score-num">
                 {{ isUnverified(ft) ? 'UNVERIFIED' : 'SCORE ' + getAiScore(ft) + '/100' }}
               </span>

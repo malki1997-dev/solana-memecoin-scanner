@@ -1,9 +1,12 @@
 import asyncio
+import json
 import logging
 import re
 import time
 from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -14,6 +17,41 @@ from news_bot import NewsBot
 logger = logging.getLogger("memecoin.scanner")
 
 _ai_verdict_cache: dict[str, str] = {}
+_BLOCKLIST_PATH = Path(__file__).resolve().parent / "blocklist.json"
+
+
+def _load_blocked_terms() -> tuple[str, ...]:
+    try:
+        data = json.loads(_BLOCKLIST_PATH.read_text(encoding="utf-8"))
+        terms = data.get("blocked_terms") or []
+        return tuple(str(t).strip().lower() for t in terms if str(t).strip())
+    except Exception:  # noqa: BLE001
+        return tuple(settings.BLOCKED_KEYWORDS)
+
+
+BLOCKED_TERMS: tuple[str, ...] = _load_blocked_terms()
+
+
+@dataclass(frozen=True)
+class TokenSnapshot:
+    mint: str
+    symbol: str
+    name: str
+    price_usd: float
+    liquidity_usd: float
+    vol5m: float
+    vol1h: float
+    buys5m: int
+    sells5m: int
+    top10_pct: float | None
+    mint_authority: bool | None
+    lp_locked_pct: float | None
+    age_minutes: float | None
+    risk_status: str
+    risk_score: int | None
+    data_quality: str
+    fetched_at: str
+    is_blocked: bool = False
 
 BANNED_AI_WORDS: tuple[str, ...] = (
     "institutional-grade",
@@ -34,16 +72,27 @@ _BANNED_WORD_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
 )
 
 
-def is_token_blocked(name: str, symbol: str) -> bool:
-    """Returns True if token name or symbol matches any configured BLOCKED_KEYWORDS."""
+def is_blocked(name: str, symbol: str) -> bool:
+    """Returns True if token name or symbol matches any term in blocklist.json."""
     combined = f"{name} {symbol}".lower()
-    for kw in settings.BLOCKED_KEYWORDS:
-        if len(kw) <= 4:
-            if re.search(rf"\b{re.escape(kw)}\b", combined):
+    for term in BLOCKED_TERMS:
+        if len(term) <= 4:
+            if re.search(rf"\b{re.escape(term)}\b", combined):
                 return True
-        elif kw in combined:
+        elif term in combined:
             return True
     return False
+
+
+def is_token_blocked(name: str, symbol: str) -> bool:
+    return is_blocked(name, symbol)
+
+
+def mask_token_label(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        return "***"
+    return f"{cleaned[0]}***"
 
 
 def validate_ai_summary(text: str) -> bool:
@@ -138,6 +187,10 @@ def classify_rugcheck_summary(
             "risk_status": "UNVERIFIED",
             "risk_level": "UNVERIFIED",
             "risk_score": None,
+            "data_quality": "PARTIAL DATA",
+            "top10_pct": None,
+            "mint_authority": None,
+            "age_minutes": age_min,
             "risk_reasons": ["Insufficient on-chain data for automated risk scan."],
             "lp_locked_pct": 0.0,
             "checklist": checklist,
@@ -172,7 +225,11 @@ def classify_rugcheck_summary(
     mint_enabled = bool(summary_data.get("mintAuthority")) or mint_flag_in_risks
     freeze_enabled = bool(summary_data.get("freezeAuthority")) or freeze_flag_in_risks
     top10_pct = _extract_top10_pct(summary_data)
-    lp_locked = float(summary_data.get("lpLockedPct") or 0.0)
+    raw_lp_locked = summary_data.get("lpLockedPct")
+    lp_locked_opt: float | None = (
+        float(raw_lp_locked) if raw_lp_locked is not None else None
+    )
+    lp_locked = lp_locked_opt if lp_locked_opt is not None else 0.0
 
     score = 100
 
@@ -243,6 +300,23 @@ def classify_rugcheck_summary(
     score -= min(3, warn_count) * 5
 
     risk_score = max(0, min(100, round(score)))
+
+    important_values: dict[str, Any] = {
+        "top10_pct": top10_pct,
+        "lp_locked_pct": lp_locked_opt,
+        "liquidity_usd": liquidity_usd if liquidity_usd > 0 else None,
+        "mint_authority": mint_enabled,
+        "age_minutes": age_min,
+    }
+    has_missing_important = any(
+        important_values.get(field) is None for field in settings.IMPORTANT_TOKEN_FIELDS
+    )
+    if has_missing_important:
+        data_quality = "PARTIAL DATA"
+        risk_score = min(risk_score, settings.PARTIAL_DATA_SCORE_CAP)
+    else:
+        data_quality = "FULL DATA"
+
     checklist = [mint_item, holders_item, liq_item, age_item]
 
     if mint_enabled or freeze_enabled or liquidity_usd < 1500 or risk_score < 45:
@@ -264,6 +338,10 @@ def classify_rugcheck_summary(
         "risk_status": risk_status,
         "risk_level": risk_status,
         "risk_score": risk_score,
+        "data_quality": data_quality,
+        "top10_pct": top10_pct,
+        "mint_authority": mint_enabled,
+        "age_minutes": age_min,
         "risk_reasons": reasons[:4],
         "lp_locked_pct": round(lp_locked, 2),
         "checklist": checklist,
@@ -282,76 +360,87 @@ def format_spoken_price(price: float) -> str:
     return f"{price:.2f}"
 
 
-def build_fallback_ai_verdict(token_data: dict[str, Any]) -> str:
-    risk_status = str(token_data.get("risk_status") or token_data.get("risk_level") or "UNVERIFIED")
-    liq = float(token_data.get("liquidity_usd") or 0.0)
-    if risk_status == "UNVERIFIED" or liq <= 0:
+def build_snapshot_summary(snapshot: TokenSnapshot, extra_note: str = "") -> str:
+    """Builds the summary strictly from TokenSnapshot numbers (single source of truth)."""
+    if snapshot.risk_status == "UNVERIFIED" or snapshot.liquidity_usd <= 0:
         return "Insufficient on-chain data for automated risk scan."
 
-    symbol = str(token_data.get("symbol") or "TOKEN")
-    vol_5m = float(token_data.get("volume_5m") or 0.0)
-    vol_1h = float(token_data.get("volume_1h") or 0.0)
-    buys = int(token_data.get("buys_5m") or 0)
-    sells = int(token_data.get("sells_5m") or 0)
-    risk_score = token_data.get("risk_score")
-    lp_locked = float(token_data.get("lp_locked_pct") or 0.0)
-    score_str = f"{risk_score}/100" if risk_score is not None else "N/A"
-
-    return (
-        f"${symbol} has ${liq:,.0f} in pool liquidity, ${vol_5m:,.0f} in 5m volume (${vol_1h:,.0f} 1h), "
-        f"with {buys} buys and {sells} sells. Automated scan status: {risk_status} ({score_str}, {lp_locked:.0f}% LP locked)."
+    score_str = f"{snapshot.risk_score}/100" if snapshot.risk_score is not None else "N/A"
+    lp_val = snapshot.lp_locked_pct if snapshot.lp_locked_pct is not None else 0.0
+    base = (
+        f"${snapshot.symbol} has ${snapshot.liquidity_usd:,.0f} in pool liquidity, "
+        f"${snapshot.vol5m:,.0f} in 5m volume (${snapshot.vol1h:,.0f} 1h), "
+        f"with {snapshot.buys5m} buys and {snapshot.sells5m} sells. "
+        f"Automated scan status: {snapshot.risk_status} ({score_str}, {lp_val:.0f}% LP locked)."
     )
+    note = extra_note.strip()
+    if note and not re.search(r"\d", note) and validate_ai_summary(note):
+        return f"{base} {note}"
+    return base
+
+
+def _snapshot_from_dict(token_data: dict[str, Any]) -> TokenSnapshot:
+    snap = token_data.get("_snapshot")
+    if isinstance(snap, TokenSnapshot):
+        return snap
+    lp_raw = token_data.get("lp_locked_pct")
+    return TokenSnapshot(
+        mint=str(token_data.get("mint") or ""),
+        symbol=str(token_data.get("symbol") or "TOKEN"),
+        name=str(token_data.get("name") or token_data.get("symbol") or "Solana Token"),
+        price_usd=float(token_data.get("price_usd") or 0.0),
+        liquidity_usd=float(token_data.get("liquidity_usd") or 0.0),
+        vol5m=float(token_data.get("volume_5m") or 0.0),
+        vol1h=float(token_data.get("volume_1h") or 0.0),
+        buys5m=int(token_data.get("buys_5m") or 0),
+        sells5m=int(token_data.get("sells_5m") or 0),
+        top10_pct=token_data.get("top10_pct"),
+        mint_authority=token_data.get("mint_authority"),
+        lp_locked_pct=float(lp_raw) if lp_raw is not None else None,
+        age_minutes=token_data.get("age_minutes"),
+        risk_status=str(
+            token_data.get("risk_status") or token_data.get("risk_level") or "UNVERIFIED"
+        ),
+        risk_score=token_data.get("risk_score"),
+        data_quality=str(token_data.get("data_quality") or "FULL DATA"),
+        fetched_at=str(token_data.get("scanned_at") or datetime.now(UTC).isoformat()),
+        is_blocked=bool(token_data.get("is_blocked", False)),
+    )
+
+
+def build_fallback_ai_verdict(token_data: dict[str, Any]) -> str:
+    return build_snapshot_summary(_snapshot_from_dict(token_data))
 
 
 async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
     """
-    Calls Google Gemini 2.5 Flash REST API (timeout 4s) to generate a concise 1-2 sentence
-    factual summary strictly from pre-calculated JSON metrics.
-    Rejects responses containing banned hype words and falls back to a deterministic template.
+    Fills all numeric metrics deterministically from TokenSnapshot.
+    Optionally calls Gemini 2.5 Flash for a short qualitative sentence with NO numbers.
     """
-    risk_status = str(token_data.get("risk_status") or token_data.get("risk_level") or "UNVERIFIED")
-    liq = float(token_data.get("liquidity_usd") or 0.0)
-    if risk_status == "UNVERIFIED" or liq <= 0:
+    snapshot = _snapshot_from_dict(token_data)
+    if snapshot.risk_status == "UNVERIFIED" or snapshot.liquidity_usd <= 0:
         return "Insufficient on-chain data for automated risk scan."
 
-    mint = str(token_data.get("mint") or "").strip()
+    mint = snapshot.mint.strip()
     if mint and mint in _ai_verdict_cache:
-        cached = _ai_verdict_cache[mint]
-        if validate_ai_summary(cached):
-            return cached
+        cached_note = _ai_verdict_cache[mint]
+        if not re.search(r"\d", cached_note) and validate_ai_summary(cached_note):
+            return build_snapshot_summary(snapshot, cached_note)
 
-    fallback = build_fallback_ai_verdict(token_data)
+    fallback = build_snapshot_summary(snapshot)
     if not settings.GEMINI_API_KEY:
-        if mint:
-            _ai_verdict_cache[mint] = fallback
         return fallback
 
-    name = str(token_data.get("name") or token_data.get("symbol") or "Solana Token")
-    symbol = str(token_data.get("symbol") or "TOKEN")
-    price_str = format_spoken_price(float(token_data.get("price_usd") or 0.0))
-    vol_5m = float(token_data.get("volume_5m") or 0.0)
-    vol_1h = float(token_data.get("volume_1h") or 0.0)
-    buys = int(token_data.get("buys_5m") or 0)
-    sells = int(token_data.get("sells_5m") or 0)
-    risk_score = token_data.get("risk_score")
-    lp_locked = float(token_data.get("lp_locked_pct") or 0.0)
-    checklist = token_data.get("checklist") or []
-    checklist_str = ", ".join(
-        f"{c.get('label')}: {c.get('value')}" for c in checklist if isinstance(c, dict)
-    )
-
     prompt = (
-        "You are an automated on-chain data reporter. Write ONLY a factual, neutral 1-2 sentence summary "
-        "strictly from the pre-calculated JSON metrics below. Plain text only, no markdown, no emojis. "
-        "Do NOT recalculate or override the score. Do NOT speculate, hype, or give financial advice. "
-        "Never use words like safe, gem, moon, 100x, guaranteed, institutional-grade, or buy now.\n"
-        f"- Token: {name} (${symbol})\n"
-        f"- Price: ${price_str} USD\n"
-        f"- Pool Liquidity: ${liq:,.0f} USD (LP Locked: {lp_locked:.0f}%)\n"
-        f"- Volume: ${vol_5m:,.0f} (5m) / ${vol_1h:,.0f} (1h)\n"
-        f"- 5m Order Flow: {buys} buys vs {sells} sells\n"
-        f"- Deterministic Scan Status: {risk_status} (Score: {risk_score}/100)\n"
-        f"- Verification Checklist: {checklist_str}"
+        "You are an automated on-chain data reporter. Write ONLY one short qualitative sentence "
+        "describing order flow and liquidity posture from these metrics. "
+        "STRICT RULES: Plain text only, NO numbers or digits (0-9) anywhere in your reply, "
+        "no markdown, no emojis, no financial advice, and never use words like "
+        "safe, gem, moon, 100x, guaranteed, institutional-grade, or buy now.\n"
+        f"- Token: ${snapshot.symbol}\n"
+        f"- Liquidity: ${snapshot.liquidity_usd:,.0f} USD\n"
+        f"- 5m Order Flow: {snapshot.buys5m} buys vs {snapshot.sells5m} sells\n"
+        f"- Scan Status: {snapshot.risk_status}"
     )
 
     url = (
@@ -362,7 +451,7 @@ async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 120,
+            "maxOutputTokens": 80,
         },
     }
 
@@ -378,27 +467,29 @@ async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
                     str(p.get("text") or "") for p in parts if isinstance(p, dict)
                 ).strip()
                 cleaned = " ".join(raw_text.replace("*", "").replace("#", "").split())
-                if validate_ai_summary(cleaned):
+                if not re.search(r"\d", cleaned) and validate_ai_summary(cleaned):
                     if mint:
                         _ai_verdict_cache[mint] = cleaned
-                    return cleaned
-                logger.warning("Gemini output failed banned-word validation for %s", symbol)
+                    return build_snapshot_summary(snapshot, cleaned)
+                logger.warning("Gemini output rejected (digits or banned word) for %s", snapshot.symbol)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Gemini AI verdict fallback triggered for %s: %s", symbol, exc)
+        logger.warning("Gemini AI verdict fallback triggered for %s: %s", snapshot.symbol, exc)
 
-    if mint:
-        _ai_verdict_cache[mint] = fallback
     return fallback
 
 
 def build_safe_gem_tts_text(token: dict[str, Any]) -> str:
-    symbol = token.get("symbol", "Token")
+    spoken_symbol = "Token" if token.get("is_blocked") else token.get("symbol", "Token")
     price_str = format_spoken_price(float(token.get("price_usd") or 0.0))
     liq = round(float(token.get("liquidity_usd") or 0.0))
     vol_1h = round(float(token.get("volume_1h") or 0.0))
     ai_verdict = str(token.get("ai_verdict") or "").strip()
+    if token.get("is_blocked") and token.get("symbol"):
+        ai_verdict = ai_verdict.replace(f"${token['symbol']}", "Token").replace(
+            str(token["symbol"]), "Token"
+        )
     base_text = (
-        f"Token spotlight: {symbol}, trading at {price_str} dollars, "
+        f"Token spotlight: {spoken_symbol}, trading at {price_str} dollars, "
         f"with {liq} dollars in liquidity and {vol_1h} dollars in one-hour volume. "
         f"Automated scan status: No major flags."
     )
@@ -406,14 +497,18 @@ def build_safe_gem_tts_text(token: dict[str, Any]) -> str:
 
 
 def build_audit_tts_text(token: dict[str, Any]) -> str:
-    symbol = token.get("symbol", "TOKEN")
+    spoken_symbol = "Token" if token.get("is_blocked") else token.get("symbol", "TOKEN")
     status = token.get("risk_status") or token.get("risk_level") or "UNVERIFIED"
     liq = round(float(token.get("liquidity_usd") or 0.0))
     ai_verdict = str(token.get("ai_verdict") or "").strip()
+    if token.get("is_blocked") and token.get("symbol"):
+        ai_verdict = ai_verdict.replace(f"${token['symbol']}", "Token").replace(
+            str(token["symbol"]), "Token"
+        )
     requested_by = str(token.get("requested_by") or "").strip()
     requester_prefix = f"Requested by {requested_by}. " if requested_by else ""
     base_text = (
-        f"{requester_prefix}Audit complete for {symbol}. "
+        f"{requester_prefix}Audit complete for {spoken_symbol}. "
         f"Scan status is {status}, liquidity is {liq} dollars."
     )
     return f"{base_text} Summary: {ai_verdict}" if ai_verdict else base_text
@@ -588,37 +683,69 @@ class MemecoinScanner:
             info_obj.get("imageUrl") or (profile.get("icon") if profile else None) or ""
         )
 
+        raw_symbol = str(base.get("symbol") or "SOLMEME").upper()[:14]
+        raw_name = str(base.get("name") or base.get("symbol") or "Solana Memecoin")[:36]
+        blocked = is_blocked(raw_name, raw_symbol)
+        display_symbol = mask_token_label(raw_symbol) if blocked else raw_symbol
+        display_name = mask_token_label(raw_name) if blocked else raw_name
+        fetched_at = datetime.now(UTC).isoformat()
+        buys_5m = int(txns_m5.get("buys") or 0)
+        sells_5m = int(txns_m5.get("sells") or 0)
+
+        snapshot = TokenSnapshot(
+            mint=mint,
+            symbol=display_symbol,
+            name=display_name,
+            price_usd=price_usd,
+            liquidity_usd=round(liquidity_usd, 2),
+            vol5m=round(volume_5m, 2),
+            vol1h=round(volume_1h, 2),
+            buys5m=buys_5m,
+            sells5m=sells_5m,
+            top10_pct=rug_info.get("top10_pct"),
+            mint_authority=rug_info.get("mint_authority"),
+            lp_locked_pct=rug_info.get("lp_locked_pct"),
+            age_minutes=rug_info.get("age_minutes"),
+            risk_status=rug_info.get("risk_status", rug_info["risk_level"]),
+            risk_score=rug_info["risk_score"],
+            data_quality=rug_info.get("data_quality", "FULL DATA"),
+            fetched_at=fetched_at,
+            is_blocked=blocked,
+        )
+
         token_dict = {
-            "mint": mint,
-            "symbol": str(base.get("symbol") or "SOLMEME").upper()[:14],
-            "name": str(base.get("name") or base.get("symbol") or "Solana Memecoin")[
-                :36
-            ],
+            "mint": snapshot.mint,
+            "symbol": snapshot.symbol,
+            "name": snapshot.name,
+            "is_blocked": snapshot.is_blocked,
             "pair_address": str(pair.get("pairAddress") or ""),
             "dex_id": str(pair.get("dexId") or "raydium"),
-            "price_usd": price_usd,
-            "liquidity_usd": round(liquidity_usd, 2),
-            "volume_5m": round(volume_5m, 2),
-            "volume_1h": round(volume_1h, 2),
+            "price_usd": snapshot.price_usd,
+            "liquidity_usd": snapshot.liquidity_usd,
+            "volume_5m": snapshot.vol5m,
+            "volume_1h": snapshot.vol1h,
             "change_5m": round(change_5m, 2),
             "change_1h": round(change_1h, 2),
             "fdv_usd": round(fdv, 2),
-            "buys_5m": int(txns_m5.get("buys") or 0),
-            "sells_5m": int(txns_m5.get("sells") or 0),
+            "buys_5m": snapshot.buys5m,
+            "sells_5m": snapshot.sells5m,
             "icon": icon_url,
             "dex_url": str(pair.get("url") or f"https://dexscreener.com/solana/{mint}"),
-            "risk_status": rug_info.get("risk_status", rug_info["risk_level"]),
+            "risk_status": snapshot.risk_status,
             "risk_level": rug_info["risk_level"],
-            "risk_score": rug_info["risk_score"],
+            "risk_score": snapshot.risk_score,
+            "data_quality": snapshot.data_quality,
+            "top10_pct": snapshot.top10_pct,
+            "mint_authority": snapshot.mint_authority,
+            "age_minutes": snapshot.age_minutes,
             "risk_reasons": rug_info["risk_reasons"],
             "lp_locked_pct": rug_info["lp_locked_pct"],
             "checklist": rug_info.get("checklist") or [],
             "pair_created_at": pair.get("pairCreatedAt"),
-            "scanned_at": datetime.now(UTC).isoformat(),
+            "scanned_at": snapshot.fetched_at,
         }
-        verdict = _ai_verdict_cache.get(mint)
-        if not verdict or not validate_ai_summary(verdict):
-            verdict = build_fallback_ai_verdict(token_dict)
+        cached_note = _ai_verdict_cache.get(mint, "")
+        verdict = build_snapshot_summary(snapshot, cached_note)
         token_dict["ai_verdict"] = verdict
         token_dict["summary"] = verdict
         return token_dict
@@ -649,15 +776,10 @@ class MemecoinScanner:
             pairs = await self.fetch_tokens_market_data(client, addresses)
             best_pairs = self._select_best_pairs_by_mint(pairs)
 
-            # Filter out junk ($0/low liquidity, minimal volume) & blocked keywords before RugCheck
+            # Filter out junk ($0/low liquidity, minimal volume) before RugCheck
+            # (blocked tokens are kept in data and masked in UI/TTS)
             filtered_mints: list[str] = []
             for mint, pair in best_pairs.items():
-                base = pair.get("baseToken") or {}
-                t_name = str(base.get("name") or "")
-                t_sym = str(base.get("symbol") or "")
-                if is_token_blocked(t_name, t_sym):
-                    logger.debug("Filtered blocked token %s (%s)", t_sym, mint)
-                    continue
                 liq = float((pair.get("liquidity") or {}).get("usd") or 0.0)
                 vol_obj = pair.get("volume") or {}
                 vol_5m = float(vol_obj.get("m5") or 0.0)

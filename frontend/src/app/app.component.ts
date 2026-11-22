@@ -51,6 +51,7 @@ export interface MemecoinToken {
   risk_status?: string;
   risk_level: 'NO MAJOR FLAGS' | 'CAUTION' | 'HIGH RISK' | 'UNVERIFIED' | string;
   risk_score: number | null;
+  data_quality?: 'FULL DATA' | 'PARTIAL DATA' | string;
   risk_reasons: string[];
   lp_locked_pct: number;
   checklist?: ChecklistItem[];
