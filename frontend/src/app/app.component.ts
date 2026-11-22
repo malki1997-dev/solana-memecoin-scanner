@@ -25,6 +25,12 @@ export interface AiChatReply {
   timestamp: string;
 }
 
+export interface ChecklistItem {
+  label: string;
+  value: string;
+  status: 'ok' | 'warn' | 'danger' | 'unknown';
+}
+
 export interface MemecoinToken {
   mint: string;
   symbol: string;
@@ -42,10 +48,13 @@ export interface MemecoinToken {
   sells_5m: number;
   icon: string;
   dex_url: string;
-  risk_level: 'SAFE' | 'WARNING' | 'DANGER';
-  risk_score: number;
+  risk_status?: string;
+  risk_level: 'NO MAJOR FLAGS' | 'CAUTION' | 'HIGH RISK' | 'UNVERIFIED' | string;
+  risk_score: number | null;
   risk_reasons: string[];
   lp_locked_pct: number;
+  checklist?: ChecklistItem[];
+  summary?: string;
   scanned_at: string;
   is_manual_check?: boolean;
   requested_by?: string | null;
@@ -126,8 +135,10 @@ export class AppComponent implements OnInit, OnDestroy {
     safe_count: 0,
     warning_count: 0,
     danger_count: 0,
+    unverified_count: 0,
     whale_alerts_count: 0
   };
+  lastUpdatedStr = 'Syncing...';
 
   wsConnected = false;
   audioEnabled = false;
@@ -224,23 +235,17 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   // ============================================================================
-  // AI SCORE COMPUTATION & SPOTLIGHT AUTO-ROTATION (2.5 MINUTES + >= 85 OVERRIDE)
+  // DETERMINISTIC SCAN SCORE & SPOTLIGHT AUTO-ROTATION (2.5 MINUTES + >= 85 OVERRIDE)
   // ============================================================================
+  isUnverified(token: MemecoinToken | null | undefined): boolean {
+    if (!token) return true;
+    const status = (token.risk_status || token.risk_level || '').toUpperCase();
+    return status === 'UNVERIFIED' || token.risk_score === null || token.risk_score === undefined;
+  }
+
   getAiScore(token: MemecoinToken | null | undefined): number {
-    if (!token) return 0;
-    if (typeof token.ai_score === 'number') {
-      return Math.max(1, Math.min(99, Math.round(token.ai_score)));
-    }
-    const baseSafety = Math.max(0, Math.min(100, 100 - Number(token.risk_score ?? 50)));
-    const liqBonus =
-      token.liquidity_usd >= 50_000 ? 8 : token.liquidity_usd >= 15_000 ? 5 : token.liquidity_usd >= 5_000 ? 2 : -8;
-    const flowBonus = token.buys_5m > token.sells_5m ? 4 : 0;
-    const statusCap = token.risk_level === 'SAFE' ? 98 : token.risk_level === 'WARNING' ? 79 : 45;
-    const raw = baseSafety + liqBonus + flowBonus;
-    if (token.risk_level === 'SAFE') {
-      return Math.max(82, Math.min(statusCap, Math.round(raw)));
-    }
-    return Math.max(5, Math.min(statusCap, Math.round(raw)));
+    if (!token || this.isUnverified(token)) return 0;
+    return Math.max(0, Math.min(100, Math.round(Number(token.risk_score ?? 0))));
   }
 
   private startSpotlightRotationTimer(): void {
@@ -260,8 +265,10 @@ export class AppComponent implements OnInit, OnDestroy {
   private getTopSpotlightCandidates(): MemecoinToken[] {
     if (!this.tokens.length) return [];
     const scored = [...this.tokens].sort((a, b) => this.getAiScore(b) - this.getAiScore(a));
-    const safeOrHigh = scored.filter(t => t.risk_level === 'SAFE' || this.getAiScore(t) >= 70);
-    return (safeOrHigh.length > 0 ? safeOrHigh : scored).slice(0, 6);
+    const cleanOrHigh = scored.filter(
+      t => this.getStatusClass(t.risk_status || t.risk_level) === 'safe' || this.getAiScore(t) >= 70
+    );
+    return (cleanOrHigh.length > 0 ? cleanOrHigh : scored).slice(0, 6);
   }
 
   private rotateSpotlightToken(): void {
@@ -490,6 +497,12 @@ export class AppComponent implements OnInit, OnDestroy {
     if (data.stats) {
       this.stats = { ...this.stats, ...data.stats };
     }
+    this.lastUpdatedStr = new Date().toLocaleTimeString('en-US', {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
     if (data.focus_token && !this.focusToken) {
       this.setFocusToken(data.focus_token, false, false);
     } else if (!this.focusToken && this.tokens.length > 0) {
@@ -552,6 +565,12 @@ export class AppComponent implements OnInit, OnDestroy {
         if (msg.stats) {
           this.stats = { ...this.stats, ...msg.stats };
         }
+        this.lastUpdatedStr = new Date().toLocaleTimeString('en-US', {
+          hour12: false,
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit'
+        });
         break;
 
       case 'SAFE_GEM':
@@ -735,7 +754,7 @@ export class AppComponent implements OnInit, OnDestroy {
       this.ensureAudioContext();
       this.playTtsAudio(
         null,
-        'Audio system active. Live voice alerts for new SAFE Solana gems are now operational.'
+        'Audio system active. Live voice alerts for Solana token scans are now operational.'
       );
     } else {
       this.cancelActiveVoicePlayback();
@@ -930,10 +949,27 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  getBadgeLabel(level: string): string {
-    if (level === 'SAFE') return 'SAFE';
-    if (level === 'WARNING') return 'WARN';
-    return 'DANGER';
+  getStatusClass(level: string | undefined | null): 'safe' | 'warn' | 'danger' | 'unverified' {
+    const norm = (level || '').toUpperCase();
+    if (norm === 'NO MAJOR FLAGS' || norm === 'SAFE') return 'safe';
+    if (norm === 'CAUTION' || norm === 'WARNING') return 'warn';
+    if (norm === 'HIGH RISK' || norm === 'DANGER') return 'danger';
+    return 'unverified';
+  }
+
+  getBadgeLabel(level: string | undefined | null): string {
+    const norm = (level || '').toUpperCase();
+    if (norm === 'NO MAJOR FLAGS' || norm === 'SAFE') return 'NO MAJOR FLAGS';
+    if (norm === 'CAUTION' || norm === 'WARNING') return 'CAUTION';
+    if (norm === 'HIGH RISK' || norm === 'DANGER') return 'HIGH RISK';
+    return 'UNVERIFIED';
+  }
+
+  getChecklistIcon(status: string | undefined): string {
+    if (status === 'ok') return '✅';
+    if (status === 'warn') return '⚠️';
+    if (status === 'danger') return '❌';
+    return '❔';
   }
 
   formatRotationCountdown(): string {

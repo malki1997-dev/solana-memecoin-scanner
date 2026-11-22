@@ -63,6 +63,23 @@ class Settings:
     WHALE_LIQUIDITY_RATIO_THRESHOLD: float = float(
         os.getenv("WHALE_LIQUIDITY_RATIO_THRESHOLD", "0.35")
     )
+    MIN_FEED_LIQUIDITY_USD: float = float(
+        os.getenv("MIN_FEED_LIQUIDITY_USD", "500")
+    )
+    MIN_FEED_VOLUME_5M_USD: float = float(
+        os.getenv("MIN_FEED_VOLUME_5M_USD", "50")
+    )
+    BLOCKED_KEYWORDS: ClassVar[list[str]] = [
+        kw.strip().lower()
+        for kw in os.getenv(
+            "BLOCKED_KEYWORDS",
+            "nsfw,porn,xxx,hentai,nude,sex,onlyfans,cock,dick,pussy,fuck,shit,bitch,"
+            "whore,slut,nigga,nigger,faggot,retard,kike,chink,spic,tranny,nazi,hitler,"
+            "isis,terrorist,rape,pedo,suicide,kill,murder,trump,biden,kamala,obama,"
+            "maga,democrat,republican,israel,palestine,gaza,hamas",
+        ).split(",")
+        if kw.strip()
+    ]
 
     # Audio / TTS
     TTS_VOICE: str = os.getenv("TTS_VOICE", "en-US-BrianNeural")

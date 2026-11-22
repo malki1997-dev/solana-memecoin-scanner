@@ -45,30 +45,39 @@ def test_api_health_and_initial_state():
 
 
 def test_rugcheck_risk_evaluation_and_token_filtering():
-    """b) Unit test of RugCheck risk classification (SAFE vs WARNING vs DANGER) and token pair selection."""
+    """b) Unit test of deterministic risk classification (NO MAJOR FLAGS / CAUTION / HIGH RISK / UNVERIFIED) and pair selection."""
     safe_summary = {
-        "score_normalised": 10,
+        "mintAuthority": None,
+        "freezeAuthority": None,
+        "topHolders": [{"pct": 12.0}, {"pct": 8.0}],
         "risks": [],
         "lpLockedPct": 99.0,
     }
-    safe_res = classify_rugcheck_summary(safe_summary, liquidity_usd=50000.0)
-    assert safe_res["risk_level"] == "SAFE"
-    assert safe_res["risk_score"] == 10
-    assert safe_res["lp_locked_pct"] == 99.0
-    assert any(
-        "No critical contract risk detected" in r for r in safe_res["risk_reasons"]
+    safe_res = classify_rugcheck_summary(
+        safe_summary, liquidity_usd=50000.0, volume_5m=1200.0, volume_1h=5000.0
     )
+    assert safe_res["risk_status"] == "NO MAJOR FLAGS"
+    assert safe_res["risk_level"] == "NO MAJOR FLAGS"
+    assert safe_res["risk_score"] >= 75
+    assert safe_res["lp_locked_pct"] == 99.0
+    assert len(safe_res["checklist"]) == 4
 
     warning_summary = {
-        "score_normalised": 42,
-        "risks": [{"level": "warn", "name": "Top holders own 28%"}],
+        "mintAuthority": None,
+        "freezeAuthority": None,
+        "topHolders": [{"pct": 52.0}],
+        "risks": [{"level": "warn", "name": "Top holders own 52%"}],
         "lpLockedPct": 60.0,
     }
-    warn_res = classify_rugcheck_summary(warning_summary, liquidity_usd=20000.0)
-    assert warn_res["risk_level"] == "WARNING"
+    warn_res = classify_rugcheck_summary(
+        warning_summary, liquidity_usd=20000.0, volume_5m=800.0, volume_1h=4000.0
+    )
+    assert warn_res["risk_status"] == "CAUTION"
+    assert warn_res["risk_level"] == "CAUTION"
 
     danger_summary = {
-        "score_normalised": 88,
+        "mintAuthority": "MintAuth111",
+        "freezeAuthority": "FreezeAuth222",
         "risks": [
             {"level": "danger", "name": "Mint authority enabled"},
             {"level": "critical", "name": "Freeze authority enabled"},
@@ -76,14 +85,17 @@ def test_rugcheck_risk_evaluation_and_token_filtering():
         "lpLockedPct": 0.0,
     }
     danger_res = classify_rugcheck_summary(danger_summary, liquidity_usd=2000.0)
-    assert danger_res["risk_level"] == "DANGER"
-    assert danger_res["risk_score"] == 88
+    assert danger_res["risk_status"] == "HIGH RISK"
+    assert danger_res["risk_level"] == "HIGH RISK"
+    assert danger_res["risk_score"] < 45
 
-    # Unindexed fallback tests
-    unindexed_high_liq = classify_rugcheck_summary(None, liquidity_usd=30000.0)
-    assert unindexed_high_liq["risk_level"] == "WARNING"
-    unindexed_low_liq = classify_rugcheck_summary(None, liquidity_usd=800.0)
-    assert unindexed_low_liq["risk_level"] == "DANGER"
+    # Unverified fallback tests (missing RugCheck or $0 liquidity)
+    unverified_missing = classify_rugcheck_summary(None, liquidity_usd=30000.0)
+    assert unverified_missing["risk_status"] == "UNVERIFIED"
+    assert unverified_missing["risk_score"] is None
+    unverified_zero = classify_rugcheck_summary({"risks": []}, liquidity_usd=0.0)
+    assert unverified_zero["risk_status"] == "UNVERIFIED"
+    assert unverified_zero["risk_score"] is None
 
     # Token pair filtering by highest liquidity
     pairs = [
@@ -123,35 +135,38 @@ def test_rugcheck_risk_evaluation_and_token_filtering():
         rug_info=safe_res,
     )
     assert payload["symbol"] == "ALPHA"
-    assert payload["risk_level"] == "SAFE"
+    assert payload["risk_level"] == "NO MAJOR FLAGS"
     assert payload["liquidity_usd"] == 38000.0
     assert "ai_verdict" in payload
+    assert len(payload["checklist"]) == 4
 
 
 @pytest.mark.asyncio
 async def test_ai_verdict_fallback_on_missing_key_or_api_error():
-    """c) Test AI verdict fallback when GEMINI_API_KEY is empty or when Gemini API raises a network error."""
+    """c) Test AI verdict fallback, banned-word validator, and caching."""
     scanner_module._ai_verdict_cache.clear()
     sample_token = {
         "mint": "MintFallbackTest111111111111111111111",
         "symbol": "SOLAI",
-        "name": "Solana AI Gem",
+        "name": "Solana AI Token",
         "price_usd": 0.0025,
         "liquidity_usd": 52000.0,
         "volume_5m": 19500.0,
         "volume_1h": 78000.0,
         "buys_5m": 95,
         "sells_5m": 25,
-        "risk_level": "SAFE",
-        "risk_score": 8,
+        "risk_status": "NO MAJOR FLAGS",
+        "risk_level": "NO MAJOR FLAGS",
+        "risk_score": 92,
         "lp_locked_pct": 100.0,
     }
 
-    # Case 1: Empty GEMINI_API_KEY -> returns clean fallback without any HTTP call
+    # Case 1: Empty GEMINI_API_KEY -> returns clean deterministic fallback without banned words
     with patch.object(settings, "GEMINI_API_KEY", ""):
         verdict_no_key = await generate_ai_verdict(sample_token)
         assert "SOLAI" in verdict_no_key
-        assert "SAFE" in verdict_no_key
+        assert "NO MAJOR FLAGS" in verdict_no_key
+        assert scanner_module.validate_ai_summary(verdict_no_key)
 
     # Case 2: GEMINI_API_KEY present but HTTP call times out / fails -> returns fallback without crashing
     scanner_module._ai_verdict_cache.clear()
@@ -163,10 +178,10 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
         mock_post.side_effect = httpx.TimeoutException("Simulated Gemini timeout")
         verdict_err = await generate_ai_verdict(sample_token_err)
         assert "SOLAI" in verdict_err
-        assert "RugCheck" in verdict_err
+        assert "92/100" in verdict_err
         mock_post.assert_called_once()
 
-    # Case 3: GEMINI_API_KEY present and mocked 200 response -> returns mocked AI verdict and caches it
+    # Case 3: GEMINI_API_KEY present and mocked 200 response with clean factual summary -> returns & caches
     scanner_module._ai_verdict_cache.clear()
     sample_token_ok = dict(sample_token, mint="MintSuccessTest333333333333333333333")
     mock_response = MagicMock()
@@ -178,7 +193,7 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
                 "content": {
                     "parts": [
                         {
-                            "text": "Strong institutional momentum on SOLAI with 95 buys against 25 sells. Verified SAFE contract with 100% LP lock."
+                            "text": "SOLAI trades with $52,000 in liquidity and 95 buys vs 25 sells over 5m."
                         }
                     ]
                 }
@@ -192,11 +207,51 @@ async def test_ai_verdict_fallback_on_missing_key_or_api_error():
         ) as mock_post,
     ):
         verdict_ok = await generate_ai_verdict(sample_token_ok)
-        assert "Strong institutional momentum on SOLAI" in verdict_ok
-        # Second call for same mint must hit in-memory cache without calling API again
+        assert "SOLAI trades with $52,000 in liquidity" in verdict_ok
         verdict_cached = await generate_ai_verdict(sample_token_ok)
         assert verdict_cached == verdict_ok
         assert mock_post.call_count == 1
+
+    # Case 4: Gemini returns banned hype word ("institutional-grade" / "safe" / "100x") -> rejected & falls back
+    scanner_module._ai_verdict_cache.clear()
+    sample_token_hype = dict(sample_token, mint="MintHypeTest444444444444444444444444")
+    mock_hype_resp = MagicMock()
+    mock_hype_resp.status_code = 200
+    mock_hype_resp.raise_for_status.return_value = None
+    mock_hype_resp.json.return_value = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": "Institutional-grade gem! Guaranteed 100x moon, safe buy now!"
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    with (
+        patch.object(settings, "GEMINI_API_KEY", "fake_test_key"),
+        patch(
+            "httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_hype_resp
+        ),
+    ):
+        verdict_hype = await generate_ai_verdict(sample_token_hype)
+        assert "institutional-grade" not in verdict_hype.lower()
+        assert "100x" not in verdict_hype.lower()
+        assert "NO MAJOR FLAGS" in verdict_hype
+
+    # Case 5: UNVERIFIED / $0 liquidity -> always returns standard insufficient-data message
+    unverified_verdict = await generate_ai_verdict(
+        {"mint": "ZeroLiqMint", "liquidity_usd": 0.0, "risk_status": "UNVERIFIED"}
+    )
+    assert unverified_verdict == "Insufficient on-chain data for automated risk scan."
+
+
+def test_blocklist_keyword_filter():
+    assert scanner_module.is_token_blocked("NSFW Coin", "NSFW") is True
+    assert scanner_module.is_token_blocked("Clean Sol Token", "CSOL") is False
 
 
 @pytest.mark.asyncio

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
@@ -14,49 +15,151 @@ logger = logging.getLogger("memecoin.scanner")
 
 _ai_verdict_cache: dict[str, str] = {}
 
+BANNED_AI_WORDS: tuple[str, ...] = (
+    "institutional-grade",
+    "guaranteed",
+    "gem",
+    "moon",
+    "100x",
+    "safe",
+    "buy now",
+    "financial advice",
+)
+
+_BANNED_WORD_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(rf"\b{re.escape(w)}\b", re.IGNORECASE)
+    if " " not in w and "-" not in w
+    else re.compile(re.escape(w), re.IGNORECASE)
+    for w in BANNED_AI_WORDS
+)
+
+
+def is_token_blocked(name: str, symbol: str) -> bool:
+    """Returns True if token name or symbol matches any configured BLOCKED_KEYWORDS."""
+    combined = f"{name} {symbol}".lower()
+    for kw in settings.BLOCKED_KEYWORDS:
+        if len(kw) <= 4:
+            if re.search(rf"\b{re.escape(kw)}\b", combined):
+                return True
+        elif kw in combined:
+            return True
+    return False
+
+
+def validate_ai_summary(text: str) -> bool:
+    """Rejects empty text or any response containing hype/banned words."""
+    if not text or not text.strip():
+        return False
+    return not any(pat.search(text) for pat in _BANNED_WORD_PATTERNS)
+
+
+def format_compact_usd(val: float) -> str:
+    if val >= 1_000_000:
+        return f"${val / 1_000_000:.2f}M"
+    if val >= 1_000:
+        return f"${val / 1_000:.1f}K"
+    if val > 0:
+        return f"${val:,.0f}"
+    return "$0"
+
+
+def format_token_age(pair_created_at_ms: float | None) -> tuple[str, float | None]:
+    """Returns (human_readable_age, age_minutes) from DexScreener pairCreatedAt (ms)."""
+    if not pair_created_at_ms:
+        return "Unknown", None
+    try:
+        created_ms = float(pair_created_at_ms)
+    except (TypeError, ValueError):
+        return "Unknown", None
+    if created_ms <= 0:
+        return "Unknown", None
+    age_min = max(0.0, (time.time() * 1000.0 - created_ms) / 60_000.0)
+    if age_min < 60:
+        return f"{round(age_min)}m", age_min
+    if age_min < 1440:
+        return f"{round(age_min / 60.0)}h", age_min
+    return f"{round(age_min / 1440.0)}d", age_min
+
+
+def _extract_top10_pct(summary_data: dict[str, Any]) -> float | None:
+    top_holders = summary_data.get("topHolders")
+    if isinstance(top_holders, list) and top_holders:
+        total = 0.0
+        found = False
+        for h in top_holders[:10]:
+            if isinstance(h, dict) and h.get("pct") is not None:
+                try:
+                    total += float(h["pct"])
+                    found = True
+                except (TypeError, ValueError):
+                    continue
+        if found:
+            return round(min(100.0, max(0.0, total)), 1)
+    if summary_data.get("topHoldersPct") is not None:
+        try:
+            return round(float(summary_data["topHoldersPct"]), 1)
+        except (TypeError, ValueError):
+            return None
+    return None
+
 
 def classify_rugcheck_summary(
     summary_data: dict[str, Any] | None,
     liquidity_usd: float = 0.0,
+    volume_5m: float = 0.0,
+    volume_1h: float = 0.0,
+    pair_created_at_ms: float | None = None,
+    has_market_data: bool = True,
 ) -> dict[str, Any]:
     """
-    Parses the response from RugCheck `/v1/tokens/{mint}/report/summary`
-    and computes:
-      - risk_level: "SAFE" | "WARNING" | "DANGER"
-      - risk_score: int (0 = safest, 100 = highest risk)
+    Deterministic rule-based scorer (0 = highest risk, 100 = cleanest, None = UNVERIFIED)
+    using verifiable DexScreener and RugCheck metrics.
+    Returns:
+      - risk_status / risk_level: "NO MAJOR FLAGS" | "CAUTION" | "HIGH RISK" | "UNVERIFIED"
+      - risk_score: int (0..100) or None when UNVERIFIED
       - risk_reasons: list[str]
       - lp_locked_pct: float
+      - checklist: list[dict] (4-item Verification Checklist)
     """
-    if not summary_data or not isinstance(summary_data, dict):
-        # Fallback heuristic when a brand-new token is not yet indexed by RugCheck
-        if liquidity_usd >= 25000:
-            return {
-                "risk_level": "WARNING",
-                "risk_score": 45,
-                "risk_reasons": ["RugCheck indexing in progress (Liquidity > $25k)"],
-                "lp_locked_pct": 0.0,
-            }
-        return {
-            "risk_level": "DANGER",
-            "risk_score": 80,
-            "risk_reasons": ["Not indexed on RugCheck & low liquidity"],
-            "lp_locked_pct": 0.0,
-        }
+    age_label, age_min = format_token_age(pair_created_at_ms)
 
-    raw_score = summary_data.get("score_normalised")
-    if raw_score is None:
-        raw_score = summary_data.get("score", 500)
+    if liquidity_usd <= 0 or not has_market_data or not summary_data or not isinstance(summary_data, dict):
+        checklist = [
+            {"label": "Mint Authority", "value": "Unknown", "status": "unknown"},
+            {"label": "Top 10 Holders", "value": "N/A", "status": "unknown"},
+            {
+                "label": "Liquidity",
+                "value": format_compact_usd(liquidity_usd),
+                "status": "danger" if liquidity_usd <= 0 else "warn",
+            },
+            {"label": "Token Age", "value": age_label, "status": "unknown" if age_min is None else "ok"},
+        ]
+        return {
+            "risk_status": "UNVERIFIED",
+            "risk_level": "UNVERIFIED",
+            "risk_score": None,
+            "risk_reasons": ["Insufficient on-chain data for automated risk scan."],
+            "lp_locked_pct": 0.0,
+            "checklist": checklist,
+        }
 
     risks_list = summary_data.get("risks") or []
     danger_count = 0
     warn_count = 0
     reasons: list[str] = []
+    mint_flag_in_risks = False
+    freeze_flag_in_risks = False
 
     for r in risks_list:
         if not isinstance(r, dict):
             continue
         lvl = str(r.get("level", "")).lower()
         name = str(r.get("name") or r.get("description") or "Risk detected")
+        name_low = name.lower()
+        if "mint" in name_low and ("authority" in name_low or "enabled" in name_low or "mutable" in name_low):
+            mint_flag_in_risks = True
+        if "freeze" in name_low and ("authority" in name_low or "enabled" in name_low):
+            freeze_flag_in_risks = True
         if lvl in ("danger", "critical", "high", "error"):
             danger_count += 1
             reasons.append(f"🚨 {name}")
@@ -66,54 +169,99 @@ def classify_rugcheck_summary(
         else:
             reasons.append(f"ℹ️ {name}")
 
+    mint_enabled = bool(summary_data.get("mintAuthority")) or mint_flag_in_risks
+    freeze_enabled = bool(summary_data.get("freezeAuthority")) or freeze_flag_in_risks
+    top10_pct = _extract_top10_pct(summary_data)
     lp_locked = float(summary_data.get("lpLockedPct") or 0.0)
 
-    # Normalize score to 0..100 risk scale
-    try:
-        numeric_score = float(raw_score)
-    except (TypeError, ValueError):
-        numeric_score = 500.0
+    score = 100
 
-    # RugCheck `score_normalised` is typically 0..100 or raw `score` can be 0..5000+
-    if (
-        "score_normalised" in summary_data
-        and summary_data.get("score_normalised") is not None
-    ):
-        risk_score = max(0, min(100, int(numeric_score)))
+    # 1. Mint Authority
+    if mint_enabled:
+        score -= 35
+        mint_item = {"label": "Mint Authority", "value": "Enabled", "status": "danger"}
     else:
-        # Raw score: <= 500 is good, 500-2000 warning, >2000 danger
-        risk_score = max(0, min(100, int(numeric_score / 30.0)))
+        mint_item = {"label": "Mint Authority", "value": "Disabled", "status": "ok"}
 
-    # Determine SAFE / WARNING / DANGER
-    if (
-        danger_count >= 2
-        or risk_score >= 70
-        or (liquidity_usd > 0 and liquidity_usd < 1500)
-    ):
-        risk_level = "DANGER"
-    elif (
-        danger_count == 1
-        or warn_count >= 2
-        or risk_score >= 35
-        or (liquidity_usd > 0 and liquidity_usd < 8000)
-    ):
-        risk_level = "WARNING"
+    # 2. Freeze Authority
+    if freeze_enabled:
+        score -= 25
+
+    # 3. Top 10 Holders concentration
+    if top10_pct is None:
+        score -= 5
+        holders_item = {"label": "Top 10 Holders", "value": "N/A", "status": "warn"}
+    elif top10_pct >= 70.0:
+        score -= 25
+        holders_item = {"label": "Top 10 Holders", "value": f"{top10_pct:.0f}%", "status": "danger"}
+    elif top10_pct >= 45.0:
+        score -= 12
+        holders_item = {"label": "Top 10 Holders", "value": f"{top10_pct:.0f}%", "status": "warn"}
     else:
-        risk_level = "SAFE"
+        holders_item = {"label": "Top 10 Holders", "value": f"{top10_pct:.0f}%", "status": "ok"}
+
+    # 4. Liquidity & LP Locked
+    liq_str = format_compact_usd(liquidity_usd)
+    if liquidity_usd < 2000:
+        score -= 30
+        liq_item = {"label": "Liquidity", "value": liq_str, "status": "danger"}
+    elif liquidity_usd < 10000:
+        score -= 15
+        liq_item = {"label": "Liquidity", "value": liq_str, "status": "warn"}
+    elif liquidity_usd < 25000 and lp_locked < 50.0:
+        score -= 8
+        liq_item = {"label": "Liquidity", "value": liq_str, "status": "warn"}
+    else:
+        liq_item = {"label": "Liquidity", "value": liq_str, "status": "ok"}
+
+    if lp_locked < 50.0 and liquidity_usd < 50000:
+        score -= 10
+
+    # 5. Token Age & Volume
+    if age_min is None:
+        age_item = {"label": "Token Age", "value": "Unknown", "status": "warn"}
+    elif age_min < 5.0:
+        score -= 10
+        age_item = {"label": "Token Age", "value": age_label, "status": "warn"}
+    elif age_min < 30.0:
+        score -= 5
+        age_item = {"label": "Token Age", "value": age_label, "status": "warn"}
+    else:
+        age_item = {"label": "Token Age", "value": age_label, "status": "ok"}
+
+    if volume_1h < 500.0 and volume_5m < 100.0:
+        score -= 10
+
+    # Additional RugCheck risk penalties not already counted via mint/freeze
+    extra_dangers = max(0, danger_count - int(mint_flag_in_risks) - int(freeze_flag_in_risks))
+    score -= min(2, extra_dangers) * 15
+    score -= min(3, warn_count) * 5
+
+    risk_score = max(0, min(100, round(score)))
+    checklist = [mint_item, holders_item, liq_item, age_item]
+
+    if mint_enabled or freeze_enabled or liquidity_usd < 1500 or risk_score < 45:
+        risk_status = "HIGH RISK"
+    elif risk_score < 75 or danger_count >= 1 or warn_count >= 2 or liquidity_usd < 10000:
+        risk_status = "CAUTION"
+    else:
+        risk_status = "NO MAJOR FLAGS"
 
     if not reasons:
-        if risk_level == "SAFE":
-            reasons = ["✅ No critical contract risk detected"]
-        elif risk_level == "WARNING":
-            reasons = ["⚠️ Caution advised on holder distribution"]
+        if risk_status == "NO MAJOR FLAGS":
+            reasons = ["✅ No major contract or liquidity flags detected"]
+        elif risk_status == "CAUTION":
+            reasons = ["⚠️ Moderate risk flags: verify liquidity and holder spread"]
         else:
-            reasons = ["🚨 High risk score detected by RugCheck"]
+            reasons = ["🚨 High risk flags detected in contract or liquidity"]
 
     return {
-        "risk_level": risk_level,
+        "risk_status": risk_status,
+        "risk_level": risk_status,
         "risk_score": risk_score,
         "risk_reasons": reasons[:4],
         "lp_locked_pct": round(lp_locked, 2),
+        "checklist": checklist,
     }
 
 
@@ -130,45 +278,42 @@ def format_spoken_price(price: float) -> str:
 
 
 def build_fallback_ai_verdict(token_data: dict[str, Any]) -> str:
-    symbol = str(token_data.get("symbol") or "TOKEN")
+    risk_status = str(token_data.get("risk_status") or token_data.get("risk_level") or "UNVERIFIED")
     liq = float(token_data.get("liquidity_usd") or 0.0)
+    if risk_status == "UNVERIFIED" or liq <= 0:
+        return "Insufficient on-chain data for automated risk scan."
+
+    symbol = str(token_data.get("symbol") or "TOKEN")
     vol_5m = float(token_data.get("volume_5m") or 0.0)
     vol_1h = float(token_data.get("volume_1h") or 0.0)
     buys = int(token_data.get("buys_5m") or 0)
     sells = int(token_data.get("sells_5m") or 0)
-    risk_level = str(token_data.get("risk_level") or "WARNING")
+    risk_score = token_data.get("risk_score")
     lp_locked = float(token_data.get("lp_locked_pct") or 0.0)
-
-    flow_desc = (
-        f"strong buy-side pressure ({buys} buys vs {sells} sells)"
-        if buys >= sells
-        else f"elevated sell-side distribution ({sells} sells vs {buys} buys)"
-    )
-    if risk_level == "SAFE":
-        sec_sentence = (
-            f"RugCheck confirms a clean SAFE contract profile with {lp_locked:.0f}% LP locked, "
-            f"supporting institutional-grade execution on Solana."
-        )
-    elif risk_level == "WARNING":
-        sec_sentence = "RugCheck flags a WARNING status; monitor holder concentration and pool depth closely before sizing in."
-    else:
-        sec_sentence = "RugCheck triggers a high-risk DANGER alert; extreme caution is advised due to contract or liquidity vulnerabilities."
+    score_str = f"{risk_score}/100" if risk_score is not None else "N/A"
 
     return (
-        f"${symbol} is showing ${vol_5m:,.0f} in 5-minute volume (${vol_1h:,.0f} 1h) against ${liq:,.0f} in liquidity with {flow_desc}. "
-        f"{sec_sentence}"
+        f"${symbol} has ${liq:,.0f} in pool liquidity, ${vol_5m:,.0f} in 5m volume (${vol_1h:,.0f} 1h), "
+        f"with {buys} buys and {sells} sells. Automated scan status: {risk_status} ({score_str}, {lp_locked:.0f}% LP locked)."
     )
 
 
 async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
     """
-    Calls Google Gemini 2.5 Flash REST API (timeout 4s) to generate a concise 2-sentence
-    Bloomberg/Solana TV analyst verdict in English, cached in memory per mint address.
-    Falls back to a metrics-based analyst verdict if GEMINI_API_KEY is empty or on error/timeout.
+    Calls Google Gemini 2.5 Flash REST API (timeout 4s) to generate a concise 1-2 sentence
+    factual summary strictly from pre-calculated JSON metrics.
+    Rejects responses containing banned hype words and falls back to a deterministic template.
     """
+    risk_status = str(token_data.get("risk_status") or token_data.get("risk_level") or "UNVERIFIED")
+    liq = float(token_data.get("liquidity_usd") or 0.0)
+    if risk_status == "UNVERIFIED" or liq <= 0:
+        return "Insufficient on-chain data for automated risk scan."
+
     mint = str(token_data.get("mint") or "").strip()
     if mint and mint in _ai_verdict_cache:
-        return _ai_verdict_cache[mint]
+        cached = _ai_verdict_cache[mint]
+        if validate_ai_summary(cached):
+            return cached
 
     fallback = build_fallback_ai_verdict(token_data)
     if not settings.GEMINI_API_KEY:
@@ -179,26 +324,29 @@ async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
     name = str(token_data.get("name") or token_data.get("symbol") or "Solana Token")
     symbol = str(token_data.get("symbol") or "TOKEN")
     price_str = format_spoken_price(float(token_data.get("price_usd") or 0.0))
-    liq = float(token_data.get("liquidity_usd") or 0.0)
     vol_5m = float(token_data.get("volume_5m") or 0.0)
     vol_1h = float(token_data.get("volume_1h") or 0.0)
     buys = int(token_data.get("buys_5m") or 0)
     sells = int(token_data.get("sells_5m") or 0)
-    ratio = round(buys / max(sells, 1), 2)
-    risk_level = str(token_data.get("risk_level") or "WARNING")
-    risk_score = int(token_data.get("risk_score") or 50)
+    risk_score = token_data.get("risk_score")
     lp_locked = float(token_data.get("lp_locked_pct") or 0.0)
+    checklist = token_data.get("checklist") or []
+    checklist_str = ", ".join(
+        f"{c.get('label')}: {c.get('value')}" for c in checklist if isinstance(c, dict)
+    )
 
     prompt = (
-        "You are a senior Bloomberg & Solana DeFi crypto market analyst on a live 24/7 broadcast desk. "
-        "Provide an ultra-concise crypto analyst verdict in English (maximum 2 sentences, plain text only, "
-        "no markdown, no bullet points, no emojis) based on these live metrics:\n"
+        "You are an automated on-chain data reporter. Write ONLY a factual, neutral 1-2 sentence summary "
+        "strictly from the pre-calculated JSON metrics below. Plain text only, no markdown, no emojis. "
+        "Do NOT recalculate or override the score. Do NOT speculate, hype, or give financial advice. "
+        "Never use words like safe, gem, moon, 100x, guaranteed, institutional-grade, or buy now.\n"
         f"- Token: {name} (${symbol})\n"
         f"- Price: ${price_str} USD\n"
-        f"- Pool Liquidity: ${liq:,.0f} USD\n"
+        f"- Pool Liquidity: ${liq:,.0f} USD (LP Locked: {lp_locked:.0f}%)\n"
         f"- Volume: ${vol_5m:,.0f} (5m) / ${vol_1h:,.0f} (1h)\n"
-        f"- 5m Order Flow: {buys} buys vs {sells} sells (Buy/Sell ratio: {ratio})\n"
-        f"- RugCheck Security Status: {risk_level} (Risk Score: {risk_score}/100, LP Locked: {lp_locked}%)"
+        f"- 5m Order Flow: {buys} buys vs {sells} sells\n"
+        f"- Deterministic Scan Status: {risk_status} (Score: {risk_score}/100)\n"
+        f"- Verification Checklist: {checklist_str}"
     )
 
     url = (
@@ -208,7 +356,7 @@ async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
-            "temperature": 0.35,
+            "temperature": 0.2,
             "maxOutputTokens": 120,
         },
     }
@@ -225,10 +373,11 @@ async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
                     str(p.get("text") or "") for p in parts if isinstance(p, dict)
                 ).strip()
                 cleaned = " ".join(raw_text.replace("*", "").replace("#", "").split())
-                if cleaned:
+                if validate_ai_summary(cleaned):
                     if mint:
                         _ai_verdict_cache[mint] = cleaned
                     return cleaned
+                logger.warning("Gemini output failed banned-word validation for %s", symbol)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Gemini AI verdict fallback triggered for %s: %s", symbol, exc)
 
@@ -244,25 +393,25 @@ def build_safe_gem_tts_text(token: dict[str, Any]) -> str:
     vol_1h = round(float(token.get("volume_1h") or 0.0))
     ai_verdict = str(token.get("ai_verdict") or "").strip()
     base_text = (
-        f"New safe gem detected: {symbol}, trading at {price_str} dollars, "
+        f"Token spotlight: {symbol}, trading at {price_str} dollars, "
         f"with {liq} dollars in liquidity and {vol_1h} dollars in one-hour volume. "
-        f"Contract verified safe on RugCheck."
+        f"Automated scan status: No major flags."
     )
-    return f"{base_text} AI Analyst Verdict: {ai_verdict}" if ai_verdict else base_text
+    return f"{base_text} Summary: {ai_verdict}" if ai_verdict else base_text
 
 
 def build_audit_tts_text(token: dict[str, Any]) -> str:
     symbol = token.get("symbol", "TOKEN")
-    status = token.get("risk_level", "WARNING")
+    status = token.get("risk_status") or token.get("risk_level") or "UNVERIFIED"
     liq = round(float(token.get("liquidity_usd") or 0.0))
     ai_verdict = str(token.get("ai_verdict") or "").strip()
     requested_by = str(token.get("requested_by") or "").strip()
     requester_prefix = f"Requested by {requested_by}. " if requested_by else ""
     base_text = (
         f"{requester_prefix}Audit complete for {symbol}. "
-        f"Security status is {status}, liquidity is {liq} dollars."
+        f"Scan status is {status}, liquidity is {liq} dollars."
     )
-    return f"{base_text} AI Analyst Verdict: {ai_verdict}" if ai_verdict else base_text
+    return f"{base_text} Summary: {ai_verdict}" if ai_verdict else base_text
 
 
 class MemecoinScanner:
@@ -284,6 +433,7 @@ class MemecoinScanner:
             "safe_count": 0,
             "warning_count": 0,
             "danger_count": 0,
+            "unverified_count": 0,
             "whale_alerts_count": 0,
         }
         self._rugcheck_cache: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -347,6 +497,10 @@ class MemecoinScanner:
         client: httpx.AsyncClient,
         mint: str,
         liquidity_usd: float = 0.0,
+        volume_5m: float = 0.0,
+        volume_1h: float = 0.0,
+        pair_created_at_ms: float | None = None,
+        has_market_data: bool = True,
     ) -> dict[str, Any]:
         """
         Calls `https://api.rugcheck.xyz/v1/tokens/{mint}/report/summary`
@@ -366,7 +520,14 @@ class MemecoinScanner:
         except Exception as exc:  # noqa: BLE001
             logger.debug("RugCheck fetch failed for %s: %s", mint, exc)
 
-        result = classify_rugcheck_summary(summary_data, liquidity_usd=liquidity_usd)
+        result = classify_rugcheck_summary(
+            summary_data,
+            liquidity_usd=liquidity_usd,
+            volume_5m=volume_5m,
+            volume_1h=volume_1h,
+            pair_created_at_ms=pair_created_at_ms,
+            has_market_data=has_market_data,
+        )
         self._rugcheck_cache[mint] = (now, result)
         return result
 
@@ -441,15 +602,20 @@ class MemecoinScanner:
             "sells_5m": int(txns_m5.get("sells") or 0),
             "icon": icon_url,
             "dex_url": str(pair.get("url") or f"https://dexscreener.com/solana/{mint}"),
+            "risk_status": rug_info.get("risk_status", rug_info["risk_level"]),
             "risk_level": rug_info["risk_level"],
             "risk_score": rug_info["risk_score"],
             "risk_reasons": rug_info["risk_reasons"],
             "lp_locked_pct": rug_info["lp_locked_pct"],
+            "checklist": rug_info.get("checklist") or [],
+            "pair_created_at": pair.get("pairCreatedAt"),
             "scanned_at": datetime.now(UTC).isoformat(),
         }
-        token_dict["ai_verdict"] = _ai_verdict_cache.get(
-            mint
-        ) or build_fallback_ai_verdict(token_dict)
+        verdict = _ai_verdict_cache.get(mint)
+        if not verdict or not validate_ai_summary(verdict):
+            verdict = build_fallback_ai_verdict(token_dict)
+        token_dict["ai_verdict"] = verdict
+        token_dict["summary"] = verdict
         return token_dict
 
     async def scan_once(
@@ -478,8 +644,27 @@ class MemecoinScanner:
             pairs = await self.fetch_tokens_market_data(client, addresses)
             best_pairs = self._select_best_pairs_by_mint(pairs)
 
+            # Filter out junk ($0/low liquidity, minimal volume) & blocked keywords before RugCheck
+            filtered_mints: list[str] = []
+            for mint, pair in best_pairs.items():
+                base = pair.get("baseToken") or {}
+                t_name = str(base.get("name") or "")
+                t_sym = str(base.get("symbol") or "")
+                if is_token_blocked(t_name, t_sym):
+                    logger.debug("Filtered blocked token %s (%s)", t_sym, mint)
+                    continue
+                liq = float((pair.get("liquidity") or {}).get("usd") or 0.0)
+                vol_obj = pair.get("volume") or {}
+                vol_5m = float(vol_obj.get("m5") or 0.0)
+                vol_1h = float(vol_obj.get("h1") or 0.0)
+                if liq <= 0 or liq < settings.MIN_FEED_LIQUIDITY_USD:
+                    continue
+                if vol_5m < settings.MIN_FEED_VOLUME_5M_USD and vol_1h < settings.MIN_FEED_VOLUME_5M_USD:
+                    continue
+                filtered_mints.append(mint)
+
             # Audit up to 12 tokens per 10s cycle concurrently so scan stays fast
-            selected_mints = list(best_pairs.keys())[:12]
+            selected_mints = filtered_mints[:12]
             rug_tasks = [
                 self.fetch_rugcheck_summary(
                     client,
@@ -487,6 +672,14 @@ class MemecoinScanner:
                     liquidity_usd=float(
                         (best_pairs[mint].get("liquidity") or {}).get("usd") or 0.0
                     ),
+                    volume_5m=float(
+                        ((best_pairs[mint].get("volume") or {}).get("m5")) or 0.0
+                    ),
+                    volume_1h=float(
+                        ((best_pairs[mint].get("volume") or {}).get("h1")) or 0.0
+                    ),
+                    pair_created_at_ms=best_pairs[mint].get("pairCreatedAt"),
+                    has_market_data=True,
                 )
                 for mint in selected_mints
             ]
@@ -494,12 +687,17 @@ class MemecoinScanner:
 
             now = time.time()
             for mint, rug_res in zip(selected_mints, rug_results):
+                pair = best_pairs[mint]
                 if isinstance(rug_res, Exception):
-                    rug_info = classify_rugcheck_summary(None, 0.0)
+                    rug_info = classify_rugcheck_summary(
+                        None,
+                        liquidity_usd=float((pair.get("liquidity") or {}).get("usd") or 0.0),
+                        pair_created_at_ms=pair.get("pairCreatedAt"),
+                        has_market_data=True,
+                    )
                 else:
                     rug_info = rug_res
 
-                pair = best_pairs[mint]
                 token_payload = self._build_token_payload(
                     mint=mint,
                     pair=pair,
@@ -512,25 +710,27 @@ class MemecoinScanner:
 
                 if is_first_seen:
                     self.stats["total_scanned"] += 1
-                    lvl = token_payload["risk_level"]
-                    if lvl == "SAFE":
+                    lvl = token_payload["risk_status"]
+                    if lvl == "NO MAJOR FLAGS":
                         self.stats["safe_count"] += 1
-                    elif lvl == "WARNING":
+                    elif lvl == "CAUTION":
                         self.stats["warning_count"] += 1
-                    else:
+                    elif lvl == "HIGH RISK":
                         self.stats["danger_count"] += 1
+                    else:
+                        self.stats["unverified_count"] += 1
 
-                # Check if this is a newly discovered SAFE gem
-                if token_payload["risk_level"] == "SAFE" and (
+                # Check if this is a newly discovered NO MAJOR FLAGS token
+                if token_payload["risk_status"] == "NO MAJOR FLAGS" and (
                     is_first_seen or self.latest_safe_gem is None
                 ):
                     if (
                         is_first_seen
                         and float(token_payload.get("liquidity_usd") or 0.0) >= 5000.0
                     ):
-                        token_payload["ai_verdict"] = await generate_ai_verdict(
-                            token_payload
-                        )
+                        verdict = await generate_ai_verdict(token_payload)
+                        token_payload["ai_verdict"] = verdict
+                        token_payload["summary"] = verdict
                     token_payload["tts_text"] = build_safe_gem_tts_text(token_payload)
                     self.latest_safe_gem = token_payload
                     if is_first_seen:
@@ -553,11 +753,13 @@ class MemecoinScanner:
             merged.sort(key=lambda x: x.get("scanned_at", ""), reverse=True)
             self.tokens = merged[:40]
 
-            # If we don't have a focus gem yet, pick the safest/highest liquidity token
+            # If we don't have a focus token yet, pick the cleanest/highest liquidity token
             if self.latest_safe_gem is None and self.tokens:
-                safe_candidates = [t for t in self.tokens if t["risk_level"] == "SAFE"]
-                if safe_candidates:
-                    self.latest_safe_gem = safe_candidates[0]
+                clean_candidates = [
+                    t for t in self.tokens if t.get("risk_status") == "NO MAJOR FLAGS"
+                ]
+                if clean_candidates:
+                    self.latest_safe_gem = clean_candidates[0]
                 else:
                     self.latest_safe_gem = self.tokens[0]
 
@@ -598,10 +800,21 @@ class MemecoinScanner:
                 if pair
                 else 0.0
             )
+            vol_obj = (pair.get("volume") or {}) if pair else {}
+            vol_5m = float(vol_obj.get("m5") or 0.0)
+            vol_1h = float(vol_obj.get("h1") or 0.0)
+            created_ms = pair.get("pairCreatedAt") if pair else None
+
             # Force fresh RugCheck check on manual !check
             self._rugcheck_cache.pop(mint, None)
             rug_info = await self.fetch_rugcheck_summary(
-                client, mint, liquidity_usd=liq_usd
+                client,
+                mint,
+                liquidity_usd=liq_usd,
+                volume_5m=vol_5m,
+                volume_1h=vol_1h,
+                pair_created_at_ms=created_ms,
+                has_market_data=bool(pair),
             )
 
             if pair:
@@ -626,15 +839,20 @@ class MemecoinScanner:
                     "sells_5m": 0,
                     "icon": "",
                     "dex_url": f"https://dexscreener.com/solana/{mint}",
+                    "risk_status": rug_info.get("risk_status", "UNVERIFIED"),
                     "risk_level": rug_info["risk_level"],
                     "risk_score": rug_info["risk_score"],
                     "risk_reasons": rug_info["risk_reasons"],
                     "lp_locked_pct": rug_info["lp_locked_pct"],
+                    "checklist": rug_info.get("checklist") or [],
+                    "pair_created_at": None,
                     "scanned_at": datetime.now(UTC).isoformat(),
                 }
 
             payload["is_manual_check"] = True
-            payload["ai_verdict"] = await generate_ai_verdict(payload)
+            verdict = await generate_ai_verdict(payload)
+            payload["ai_verdict"] = verdict
+            payload["summary"] = verdict
             payload["tts_text"] = build_audit_tts_text(payload)
             self.latest_audit = payload
             return payload

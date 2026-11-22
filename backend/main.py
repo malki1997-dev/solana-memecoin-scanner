@@ -124,16 +124,18 @@ async def handle_scan_cycle_result(result: dict[str, list[dict[str, Any]]]) -> N
             }
         )
 
-    # 2. For each new SAFE gem, generate TTS and broadcast SAFE_GEM focus update
+    # 2. For each new NO MAJOR FLAGS token, generate TTS and broadcast SAFE_GEM focus update
     for gem in new_safe_gems[:2]:
         gem_payload = dict(gem)
         if float(
             gem_payload.get("liquidity_usd") or 0.0
         ) >= 5000.0 and not gem_payload.get("ai_verdict"):
-            gem_payload["ai_verdict"] = await generate_ai_verdict(gem_payload)
+            verdict = await generate_ai_verdict(gem_payload)
+            gem_payload["ai_verdict"] = verdict
+            gem_payload["summary"] = verdict
         tts_text = build_safe_gem_tts_text(gem_payload)
         audio_path = await generate_tts_audio(
-            tts_text, prefix=f"safe_{gem.get('symbol', 'gem').lower()}"
+            tts_text, prefix=f"scan_{gem.get('symbol', 'tok').lower()}"
         )
         gem_payload["tts_text"] = tts_text
         gem_payload["audio_url"] = audio_path

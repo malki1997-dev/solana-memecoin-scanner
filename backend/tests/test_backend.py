@@ -7,39 +7,64 @@ from scanner import classify_rugcheck_summary
 
 def test_classify_rugcheck_safe():
     summary = {
-        "score_normalised": 12,
+        "mintAuthority": None,
+        "freezeAuthority": None,
+        "topHolders": [{"pct": 8.0}, {"pct": 5.0}],
         "risks": [],
         "lpLockedPct": 98.5,
     }
-    res = classify_rugcheck_summary(summary, liquidity_usd=45000.0)
-    assert res["risk_level"] == "SAFE"
-    assert res["risk_score"] == 12
+    res = classify_rugcheck_summary(
+        summary, liquidity_usd=45000.0, volume_5m=1200.0, volume_1h=5000.0
+    )
+    assert res["risk_status"] == "NO MAJOR FLAGS"
+    assert res["risk_level"] == "NO MAJOR FLAGS"
+    assert res["risk_score"] >= 75
     assert res["lp_locked_pct"] == 98.5
+    assert len(res["checklist"]) == 4
 
 
 def test_classify_rugcheck_warning():
     summary = {
-        "score_normalised": 48,
+        "mintAuthority": None,
+        "freezeAuthority": None,
+        "topHolders": [{"pct": 52.0}],
         "risks": [
-            {"level": "warn", "name": "Top 10 holders own 35%"},
+            {"level": "warn", "name": "Top 10 holders own 52%"},
             {"level": "warn", "name": "Low LP lock duration"},
         ],
         "lpLockedPct": 50.0,
     }
-    res = classify_rugcheck_summary(summary, liquidity_usd=18000.0)
-    assert res["risk_level"] == "WARNING"
+    res = classify_rugcheck_summary(
+        summary, liquidity_usd=18000.0, volume_5m=800.0, volume_1h=3000.0
+    )
+    assert res["risk_status"] == "CAUTION"
+    assert res["risk_level"] == "CAUTION"
+    assert 45 <= res["risk_score"] < 75
 
 
 def test_classify_rugcheck_danger():
     summary = {
-        "score_normalised": 85,
+        "mintAuthority": "MintAuth1111",
+        "freezeAuthority": "FreezeAuth1111",
         "risks": [
             {"level": "danger", "name": "Mint authority still enabled"},
             {"level": "danger", "name": "Freeze authority enabled"},
         ],
     }
     res = classify_rugcheck_summary(summary, liquidity_usd=5000.0)
-    assert res["risk_level"] == "DANGER"
+    assert res["risk_status"] == "HIGH RISK"
+    assert res["risk_level"] == "HIGH RISK"
+    assert res["risk_score"] < 45
+
+
+def test_classify_rugcheck_unverified():
+    res_zero_liq = classify_rugcheck_summary({"risks": []}, liquidity_usd=0.0)
+    assert res_zero_liq["risk_status"] == "UNVERIFIED"
+    assert res_zero_liq["risk_score"] is None
+
+    res_missing = classify_rugcheck_summary(None, liquidity_usd=25000.0)
+    assert res_missing["risk_status"] == "UNVERIFIED"
+    assert res_missing["risk_score"] is None
 
 
 def test_whale_alert_detection():
@@ -96,10 +121,17 @@ def test_websocket_live_and_check_endpoint(monkeypatch):
             "sells_5m": 35,
             "icon": "",
             "dex_url": f"https://dexscreener.com/solana/{token_address}",
-            "risk_level": "SAFE",
-            "risk_score": 10,
-            "risk_reasons": ["✅ No critical contract risk detected"],
+            "risk_status": "NO MAJOR FLAGS",
+            "risk_level": "NO MAJOR FLAGS",
+            "risk_score": 92,
+            "risk_reasons": ["✅ No major contract or liquidity flags detected"],
             "lp_locked_pct": 100.0,
+            "checklist": [
+                {"label": "Mint Authority", "value": "Disabled", "status": "ok"},
+                {"label": "Top 10 Holders", "value": "18%", "status": "ok"},
+                {"label": "Liquidity", "value": "$85.0K", "status": "ok"},
+                {"label": "Token Age", "value": "2h", "status": "ok"},
+            ],
             "scanned_at": "2026-11-17T11:20:00Z",
             "is_manual_check": True,
         }
@@ -108,7 +140,7 @@ def test_websocket_live_and_check_endpoint(monkeypatch):
         return f"/api/audio/{prefix}_mock.mp3"
 
     async def fake_verdict(token_data: dict):
-        return "Clean SAFE contract with strong liquidity depth on Solana."
+        return "$TESTGEM has $85,000 in liquidity with 120 buys vs 35 sells."
 
     monkeypatch.setattr(scanner, "audit_token_on_demand", fake_audit)
     monkeypatch.setattr(main_module, "generate_tts_audio", fake_tts)
@@ -125,7 +157,7 @@ def test_websocket_live_and_check_endpoint(monkeypatch):
         body = post_resp.json()
         assert body["type"] == "TOKEN_AUDIT"
         assert body["token"]["symbol"] == "TESTGEM"
-        assert body["token"]["risk_level"] == "SAFE"
+        assert body["token"]["risk_level"] == "NO MAJOR FLAGS"
 
         ws_event = ws.receive_json()
         assert ws_event["type"] == "TOKEN_AUDIT"

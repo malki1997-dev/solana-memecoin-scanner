@@ -8,7 +8,10 @@
       </div>
       <div class="brand-title">
         <h1>SOLANA MEMECOIN SCANNER <span class="accent-sol">24/7</span></h1>
-        <p class="subtitle">DEXSCREENER REAL-TIME STREAM • RUGCHECK AI SECURITY AUDIT • WHALE RADAR</p>
+        <p class="subtitle">
+          DEXSCREENER REAL-TIME STREAM • RUGCHECK AUTOMATED SCAN • WHALE RADAR
+          <span class="disclaimer-inline">• Automated data scan only. Not financial advice.</span>
+        </p>
       </div>
     </div>
 
@@ -19,15 +22,15 @@
         <span class="metric-value">{{ stats.total_scanned }}</span>
       </div>
       <div class="metric-box safe">
-        <span class="metric-label">SAFE GEMS</span>
+        <span class="metric-label">NO FLAGS</span>
         <span class="metric-value">{{ stats.safe_count }}</span>
       </div>
       <div class="metric-box warn">
-        <span class="metric-label">WARN</span>
+        <span class="metric-label">CAUTION</span>
         <span class="metric-value">{{ stats.warning_count }}</span>
       </div>
       <div class="metric-box danger">
-        <span class="metric-label">DANGER</span>
+        <span class="metric-label">HIGH RISK</span>
         <span class="metric-value">{{ stats.danger_count }}</span>
       </div>
       <div class="metric-box whale">
@@ -72,18 +75,19 @@
       <div class="feed-card">
         <div class="panel-header">
           <div class="panel-title">
-            <span class="section-tag">LIVE FEED (10S)</span>
-            <h2>DETECTED SOLANA TOKENS & AI SCORE</h2>
+            <span class="section-tag">LIVE FEED (10S) • UPDATED {{ lastUpdatedStr }}</span>
+            <h2>DETECTED SOLANA TOKENS &amp; SCAN SCORE</h2>
           </div>
           <div class="legend-pills">
-            <span class="badge-pill safe">● SAFE</span>
-            <span class="badge-pill warn">● WARN</span>
-            <span class="badge-pill danger">● DANGER</span>
+            <span class="badge-pill safe">● NO MAJOR FLAGS</span>
+            <span class="badge-pill warn">● CAUTION</span>
+            <span class="badge-pill danger">● HIGH RISK</span>
+            <span class="badge-pill unverified">● UNVERIFIED</span>
           </div>
         </div>
 
         <div class="token-table-header">
-          <span class="col-status">STATUS / AI</span>
+          <span class="col-status">STATUS / SCORE</span>
           <span class="col-token">TOKEN / MINT</span>
           <span class="col-price">PRICE / LIQ</span>
           <span class="col-vol">VOL 5M / CHG</span>
@@ -95,24 +99,22 @@
             *ngFor="let t of tokens"
             class="token-row"
             [class.selected]="focusToken?.mint === t.mint"
-            [class.row-safe]="t.risk_level === 'SAFE'"
+            [class.row-safe]="getStatusClass(t.risk_status || t.risk_level) === 'safe'"
             (click)="selectTokenFromList(t)"
           >
-            <!-- RugCheck Status + AI Score Badge -->
+            <!-- RugCheck Status + Deterministic Score Badge -->
             <div class="col-status">
               <span
                 class="rug-badge"
-                [class.safe]="t.risk_level === 'SAFE'"
-                [class.warn]="t.risk_level === 'WARNING'"
-                [class.danger]="t.risk_level === 'DANGER'"
+                [ngClass]="getStatusClass(t.risk_status || t.risk_level)"
               >
-                {{ getBadgeLabel(t.risk_level) }}
+                {{ getBadgeLabel(t.risk_status || t.risk_level) }}
               </span>
               <span
                 class="ai-score-mini mono"
-                [class.high-score]="getAiScore(t) >= HIGH_AI_SCORE_OVERRIDE_THRESHOLD"
+                [class.high-score]="!isUnverified(t) && getAiScore(t) >= HIGH_AI_SCORE_OVERRIDE_THRESHOLD"
               >
-                AI {{ getAiScore(t) }}
+                {{ isUnverified(t) ? 'N/A' : 'SCORE ' + getAiScore(t) }}
               </span>
             </div>
 
@@ -209,7 +211,7 @@
               class="fast-badge"
               [class.trojan-badge]="activeAffiliatePlatform === 'TROJAN'"
             >
-              PRO TRADING TOOLS
+              PARTNER LINKS / SUPPORT STREAM
             </span>
             <span class="qr-switch-countdown mono">
               Switching in {{ affiliateCountdownSec }}s...
@@ -321,39 +323,56 @@
             </div>
           </div>
 
-          <!-- AI Score + RugCheck Badges + Auto-Rotation Timer -->
+          <!-- Deterministic Scan Score + Status Badges + Auto-Rotation Timer -->
           <div class="spotlight-badges-block">
             <div
               class="ai-score-badge"
-              [class.elite]="getAiScore(ft) >= HIGH_AI_SCORE_OVERRIDE_THRESHOLD"
+              [class.elite]="!isUnverified(ft) && getAiScore(ft) >= HIGH_AI_SCORE_OVERRIDE_THRESHOLD"
+              [class.unverified]="isUnverified(ft)"
             >
-              <span class="ai-score-label">AI SCORE</span>
-              <span class="ai-score-value mono">{{ getAiScore(ft) }}/100</span>
+              <span class="ai-score-label">SCAN SCORE</span>
+              <span class="ai-score-value mono">
+                {{ isUnverified(ft) ? 'N/A' : getAiScore(ft) + '/100' }}
+              </span>
             </div>
 
             <div
               class="focus-rug-pill"
-              [class.safe]="ft.risk_level === 'SAFE'"
-              [class.warn]="ft.risk_level === 'WARNING'"
-              [class.danger]="ft.risk_level === 'DANGER'"
+              [ngClass]="getStatusClass(ft.risk_status || ft.risk_level)"
             >
-              <span class="rug-status-text">{{ getBadgeLabel(ft.risk_level) }}</span>
-              <span class="rug-score-num">RISK {{ ft.risk_score }}/100</span>
+              <span class="rug-status-text">{{ getBadgeLabel(ft.risk_status || ft.risk_level) }}</span>
+              <span class="rug-score-num">
+                {{ isUnverified(ft) ? 'UNVERIFIED' : 'SCORE ' + getAiScore(ft) + '/100' }}
+              </span>
             </div>
 
-            <div class="rotation-timer-pill mono" title="Auto-rotates every 2.5m (instant override on AI Score >= 85)">
-              <span class="rot-label">NEXT GEM</span>
+            <div class="rotation-timer-pill mono" title="Auto-rotates every 2.5m">
+              <span class="rot-label">NEXT TOKEN</span>
               <span class="rot-time">{{ formatRotationCountdown() }}</span>
             </div>
           </div>
         </div>
 
-        <!-- AI Verdict & Dedicated 15s AI Chat Reply Banner -->
+        <!-- 4-Item Verification Checklist + Factual Summary & AI Chat Reply Banner -->
         <div class="spotlight-ai-strip">
+          <div class="verification-checklist-grid" *ngIf="ft.checklist && ft.checklist.length > 0">
+            <div
+              *ngFor="let item of ft.checklist"
+              class="checklist-item"
+              [ngClass]="'status-' + item.status"
+            >
+              <span class="checklist-icon">{{ getChecklistIcon(item.status) }}</span>
+              <div class="checklist-meta">
+                <span class="checklist-label">{{ item.label }}</span>
+                <span class="checklist-value mono">{{ item.value }}</span>
+              </div>
+            </div>
+          </div>
+
           <div class="ai-verdict-box">
             <div class="ai-verdict-header">
               <div class="ai-title-left">
-                <span class="ai-verdict-title">AI ANALYST VERDICT</span>
+                <span class="ai-verdict-title">AUTOMATED DATA SUMMARY</span>
                 <span class="ai-chat-live-pill">
                   ● AI CHAT LIVE — Type !ask &lt;question&gt; in chat
                 </span>
@@ -370,7 +389,7 @@
             </div>
 
             <p class="ai-verdict-text">
-              {{ ft.ai_verdict || 'Analyzing on-chain liquidity depth, 5m order flow ratio, and contract risk profile...' }}
+              {{ ft.summary || ft.ai_verdict || 'Insufficient on-chain data for automated risk scan.' }}
             </p>
           </div>
 
