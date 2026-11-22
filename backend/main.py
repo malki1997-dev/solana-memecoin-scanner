@@ -249,15 +249,17 @@ async def health_check() -> dict[str, Any]:
     }
 
 
-@app.get("/api/state")
-async def get_initial_state() -> dict[str, Any]:
-    focus = None
+def select_focus_token() -> dict[str, Any] | None:
+    """Spotlight focus: never a blocked (NSFW) token."""
     for candidate in (scanner.latest_audit, scanner.latest_safe_gem):
         if candidate and not candidate.get("is_blocked"):
-            focus = candidate
-            break
-    if focus is None:
-        focus = next((t for t in scanner.tokens if not t.get("is_blocked")), None)
+            return candidate
+    return next((t for t in scanner.tokens if not t.get("is_blocked")), None)
+
+
+@app.get("/api/state")
+async def get_initial_state() -> dict[str, Any]:
+    focus = select_focus_token()
     return {
         "tokens": scanner.tokens,
         "focus_token": focus,

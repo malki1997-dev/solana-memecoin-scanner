@@ -306,8 +306,7 @@ def test_blocklist_keyword_filter():
         scanner.tokens, scanner.latest_safe_gem, scanner.latest_audit = orig_tokens, orig_gem, orig_audit
 
 
-@pytest.mark.asyncio
-async def test_blocked_token_excluded_from_spotlight_state():
+def test_blocked_token_excluded_from_spotlight_state():
     pair = {
         "baseToken": {"address": "BlockedMint222", "symbol": "TESTICLES", "name": "Testicles Coin"},
         "pairAddress": "PairBlocked2",
@@ -335,8 +334,8 @@ async def test_blocked_token_excluded_from_spotlight_state():
         scanner.tokens = [blocked_payload, clean_payload]
         scanner.latest_safe_gem = blocked_payload
         scanner.latest_audit = None
-        state_data = await main.get_initial_state()
-        assert state_data["focus_token"]["mint"] == "CleanMint222"
+        state_data = main.select_focus_token()
+        assert state_data["mint"] == "CleanMint222"
     finally:
         scanner.tokens, scanner.latest_safe_gem, scanner.latest_audit = orig_tokens, orig_gem, orig_audit
 
