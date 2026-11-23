@@ -11,6 +11,8 @@ import { environment } from '../environments/environment';
 // Adjust DONATION_POPUP_INTERVAL_MS and DONATION_POPUP_DURATION_MS here as needed
 export const DONATION_POPUP_INTERVAL_MS = 15 * 60 * 1000; // Every 15 minutes (900,000 ms)
 export const DONATION_POPUP_DURATION_MS = 60 * 1000;      // Stays visible for 1 minute (60,000 ms)
+export const SUBSCRIBE_POPUP_INTERVAL_MS = 10 * 60 * 1000; // Every 10 minutes (600,000 ms)
+export const SUBSCRIBE_POPUP_DURATION_MS = 5 * 1000;       // Stays visible for 5 seconds
 export const SPOTLIGHT_ROTATION_INTERVAL_MS = 150_000;    // Auto-rotate spotlight every 2.5 minutes (150s)
 export const HIGH_AI_SCORE_OVERRIDE_THRESHOLD = 85;       // Immediately override spotlight for new gems >= 85
 export const AFFILIATE_QR_ROTATION_SEC = 30;              // Alternate affiliate QR code every 30 seconds
@@ -118,6 +120,10 @@ export class AppComponent implements OnInit, OnDestroy {
 
   // Automated Donation Overlay Popup state
   showDonationPopup = false;
+
+  // Automated 10-minute Like & Subscribe Overlay Popup state
+  showSubscribePopup = false;
+  subscribePopupClosing = false;
   donationQrDataUrl = '';
 
   // On-Screen AI Engagement UI state (2-min Toast + 30s Rotating Idle Prompts + Live !ask Reply)
@@ -161,6 +167,9 @@ export class AppComponent implements OnInit, OnDestroy {
   private donationIntervalTimer: ReturnType<typeof setInterval> | null = null;
   private donationDismissTimer: ReturnType<typeof setTimeout> | null = null;
   private donationVoiceDeferTimer: ReturnType<typeof setTimeout> | null = null;
+  private subscribeIntervalTimer: ReturnType<typeof setInterval> | null = null;
+  private subscribeDismissTimer: ReturnType<typeof setTimeout> | null = null;
+  private subscribeCloseAnimTimer: ReturnType<typeof setTimeout> | null = null;
   private aiToastIntervalTimer: ReturnType<typeof setInterval> | null = null;
   private aiToastDismissTimer: ReturnType<typeof setTimeout> | null = null;
   private aiToastCloseAnimTimer: ReturnType<typeof setTimeout> | null = null;
@@ -181,6 +190,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.generateDonationQrCode();
     this.startSpotlightRotationTimer();
     this.startDonationPopupTimer();
+    this.startSubscribePopupTimer();
     this.startAiEngagementToastTimer();
 
     // Master 1-second tick for UTC clock, 2.5m spotlight countdown, 30s affiliate QR rotation, and 30s AI idle prompts
@@ -220,6 +230,9 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.donationIntervalTimer) clearInterval(this.donationIntervalTimer);
     if (this.donationDismissTimer) clearTimeout(this.donationDismissTimer);
     if (this.donationVoiceDeferTimer) clearTimeout(this.donationVoiceDeferTimer);
+    if (this.subscribeIntervalTimer) clearInterval(this.subscribeIntervalTimer);
+    if (this.subscribeDismissTimer) clearTimeout(this.subscribeDismissTimer);
+    if (this.subscribeCloseAnimTimer) clearTimeout(this.subscribeCloseAnimTimer);
     if (this.aiToastIntervalTimer) clearInterval(this.aiToastIntervalTimer);
     if (this.aiToastDismissTimer) clearTimeout(this.aiToastDismissTimer);
     if (this.aiToastCloseAnimTimer) clearTimeout(this.aiToastCloseAnimTimer);
@@ -351,6 +364,57 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.donationDismissTimer) {
       clearTimeout(this.donationDismissTimer);
       this.donationDismissTimer = null;
+    }
+  }
+
+
+  // ============================================================================
+  // AUTOMATED 10-MINUTE LIKE & SUBSCRIBE POPUP (15-SECOND DISPLAY)
+  // ============================================================================
+  private startSubscribePopupTimer(): void {
+    if (this.subscribeIntervalTimer) {
+      return;
+    }
+    setTimeout(() => {
+      this.triggerSubscribePopup();
+    }, 12_000);
+    this.subscribeIntervalTimer = setInterval(() => {
+      this.triggerSubscribePopup();
+    }, SUBSCRIBE_POPUP_INTERVAL_MS);
+  }
+
+  triggerSubscribePopup(): void {
+    if (this.showDonationPopup) {
+      setTimeout(() => this.triggerSubscribePopup(), 15_000);
+      return;
+    }
+    this.subscribePopupClosing = false;
+    this.showSubscribePopup = true;
+
+    if (this.subscribeDismissTimer) clearTimeout(this.subscribeDismissTimer);
+    if (this.subscribeCloseAnimTimer) clearTimeout(this.subscribeCloseAnimTimer);
+
+    this.subscribeDismissTimer = setTimeout(() => {
+      this.subscribePopupClosing = true;
+      this.subscribeCloseAnimTimer = setTimeout(() => {
+        this.showSubscribePopup = false;
+        this.subscribePopupClosing = false;
+      }, 380);
+    }, SUBSCRIBE_POPUP_DURATION_MS - 380);
+  }
+
+  closeSubscribePopup(): void {
+    this.showSubscribePopup = false;
+    this.subscribePopupClosing = false;
+    if (this.subscribeDismissTimer) clearTimeout(this.subscribeDismissTimer);
+    if (this.subscribeCloseAnimTimer) clearTimeout(this.subscribeCloseAnimTimer);
+  }
+
+  closeAiChatReply(): void {
+    this.activeAiChatReply = null;
+    if (this.aiChatReplyExpireTimer) {
+      clearTimeout(this.aiChatReplyExpireTimer);
+      this.aiChatReplyExpireTimer = null;
     }
   }
 
@@ -651,7 +715,7 @@ export class AppComponent implements OnInit, OnDestroy {
           }
           this.aiChatReplyExpireTimer = setTimeout(() => {
             this.activeAiChatReply = null;
-          }, 15_000);
+          }, 18_000);
           this.playTtsAudio(msg.audio_url, msg.tts_text || msg.answer);
         }
         break;

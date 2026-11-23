@@ -1657,3 +1657,279 @@
   background: #eab308;
   color: #06080f;
 }
+
+
+/* ================= 10-MINUTE LIKE & SUBSCRIBE POPUP (CENTER FOCUS 5S) ================= */
+.subscribe-popup-overlay {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 950;
+  width: 780px;
+  max-width: 92vw;
+  animation: centerPopupIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.subscribe-popup-overlay.popup-out {
+  animation: centerPopupOut 0.35s ease-in forwards;
+}
+
+.subscribe-popup-card {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 24px 28px;
+  background: linear-gradient(135deg, rgba(14, 18, 34, 0.98), rgba(34, 10, 24, 0.98));
+  border: 2px solid #ff0033;
+  border-radius: 20px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.92), 0 0 38px rgba(255, 0, 51, 0.5);
+}
+
+.sub-icons-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sub-icon-badge {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  background: rgba(255, 0, 51, 0.18);
+  border: 1px solid rgba(255, 0, 51, 0.55);
+}
+
+.like-bounce {
+  animation: bounceIcon 1.1s infinite ease-in-out;
+}
+
+.bell-ring {
+  animation: ringBell 1.2s infinite ease-in-out;
+}
+
+.sub-text-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.sub-top-tag {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #ff4d6d;
+  margin-bottom: 2px;
+}
+
+.sub-headline {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+}
+
+.sub-subtext {
+  margin: 4px 0 8px 0;
+  font-size: 13px;
+  color: #d1d5db;
+}
+
+.sub-subtext strong {
+  color: #14f195;
+}
+
+.sub-progress-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.sub-progress-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ff0033, #14f195);
+  animation: shrinkBar 5s linear forwards;
+}
+
+/* ================= FLOATING AI CHAT REPLY POPUP (CENTER FOCUS) ================= */
+.ai-chat-popup-overlay {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 970;
+  width: 680px;
+  max-width: 92vw;
+  animation: centerPopupIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ai-chat-popup-card {
+  background: rgba(8, 12, 24, 0.98);
+  border: 2px solid #14f195;
+  border-radius: 20px;
+  padding: 22px 26px;
+  box-shadow: 0 22px 64px rgba(0, 0, 0, 0.92), 0 0 42px rgba(20, 241, 149, 0.42);
+}
+
+.ai-chat-popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.ai-chat-popup-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #14f195;
+}
+
+.ai-voice-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #14f195;
+  box-shadow: 0 0 10px #14f195;
+  animation: pulseGlow 0.9s infinite;
+}
+
+.ai-chat-popup-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-chat-popup-author {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #e9d5ff;
+  background: rgba(153, 69, 255, 0.28);
+  border: 1px solid rgba(153, 69, 255, 0.65);
+}
+
+.ai-chat-popup-q {
+  background: rgba(153, 69, 255, 0.14);
+  border-left: 3px solid #9945ff;
+  border-radius: 8px;
+  padding: 8px 11px;
+  margin-bottom: 8px;
+}
+
+.ai-chat-popup-a {
+  background: rgba(20, 241, 149, 0.12);
+  border-left: 3px solid #14f195;
+  border-radius: 8px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+}
+
+.qa-label {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #c084fc;
+  margin-bottom: 2px;
+}
+
+.qa-label.ai-label {
+  color: #14f195;
+}
+
+.qa-q-text {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3f4f6;
+}
+
+.qa-a-text {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.38;
+  color: #ffffff;
+}
+
+.ai-chat-progress-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.ai-chat-progress-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #14f195, #9945ff);
+  animation: shrinkBar 18s linear forwards;
+}
+
+@keyframes subSlideUp {
+  from { opacity: 0; transform: translate(-50%, 24px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes subSlideDown {
+  from { opacity: 1; transform: translate(-50%, 0); }
+  to { opacity: 0; transform: translate(-50%, 24px); }
+}
+
+@keyframes chatPopupIn {
+  from { opacity: 0; transform: translateY(22px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes bounceIcon {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes ringBell {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(14deg); }
+  75% { transform: rotate(-14deg); }
+}
+
+@keyframes shrinkBar {
+  from { width: 100%; }
+  to { width: 0%; }
+}
+
+@keyframes centerPopupIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -44%) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes centerPopupOut {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -44%) scale(0.95);
+  }
+}
