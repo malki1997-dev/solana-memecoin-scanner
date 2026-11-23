@@ -151,7 +151,7 @@ async def generate_chat_ai_reply(question: str) -> str:
 
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash:generateContent?key={settings.GEMINI_API_KEY}"
+        f"gemini-flash-lite-latest:generateContent?key={settings.GEMINI_API_KEY}"
     )
     payload = {
         "systemInstruction": {

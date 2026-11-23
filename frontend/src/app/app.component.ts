@@ -665,6 +665,21 @@ export class AppComponent implements OnInit, OnDestroy {
           if (!msg.token.is_blocked) {
             this.setFocusToken(msg.token, true, true);
           }
+          const t: any = msg.token;
+          const score = this.getAiScore(msg.token);
+          const shortMint = t.mint ? `${t.mint.slice(0, 6)}...${t.mint.slice(-4)}` : '';
+          this.activeAiChatReply = {
+            author: msg.requested_by || t.requested_by || 'Viewer',
+            question: `!check ${t.symbol || t.name || 'TOKEN'} (${shortMint}) — AI Score: ${score}/100`,
+            answer: t.ai_verdict || t.verdict || msg.tts_text || t.tts_text || `Audit complete. Safety Score: ${score}/100.`,
+            timestamp: msg.timestamp || new Date().toISOString()
+          };
+          if (this.aiChatReplyExpireTimer) {
+            clearTimeout(this.aiChatReplyExpireTimer);
+          }
+          this.aiChatReplyExpireTimer = setTimeout(() => {
+            this.activeAiChatReply = null;
+          }, 18_000);
           this.playTtsAudio(msg.audio_url || msg.token.audio_url, msg.tts_text || msg.token.tts_text);
         }
         break;

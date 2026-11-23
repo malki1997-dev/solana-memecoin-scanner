@@ -509,7 +509,7 @@ async def generate_ai_verdict(token_data: dict[str, Any]) -> str:
 
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash:generateContent?key={settings.GEMINI_API_KEY}"
+        f"gemini-flash-lite-latest:generateContent?key={settings.GEMINI_API_KEY}"
     )
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
