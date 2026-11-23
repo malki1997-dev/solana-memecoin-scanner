@@ -536,4 +536,36 @@
       </div>
     </div>
   </footer>
+
+  <!-- ================= CENTER LIKE & SUBSCRIBE POPUP (5s) ================= -->
+  <div class="subscribe-popup-overlay" *ngIf="showSubscribePopup" [class.popup-out]="subscribePopupClosing">
+    <div class="subscribe-popup-card">
+      <div class="sub-icons-box">
+        <div class="sub-icon-badge like-bounce">👍</div>
+        <div class="sub-icon-badge bell-ring">🔔</div>
+      </div>
+      <div class="sub-text-col">
+        <div class="sub-top-tag">LIVE 24/7 SOLANA AI SCANNER</div>
+        <h2 class="sub-headline">LIKE &amp; SUBSCRIBE FOR FREE LIVE ALERTS!</h2>
+        <p class="sub-subtext">Type <strong>!check &lt;mint&gt;</strong> or <strong>!ask &lt;question&gt;</strong> in chat to trigger AI live on screen.</p>
+        <div class="sub-progress-track">
+          <div class="sub-progress-fill"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= CENTER AI CHAT REPLY POPUP (!ask) ================= -->
+  <div class="ai-chat-popup-overlay" *ngIf="activeAiChatReply as qa">
+    <div class="ai-chat-popup-card">
+      <div class="ai-chat-popup-header">
+        <div class="ai-chat-popup-title">🤖 LIVE AI CHAT REPLY</div>
+        <div class="ai-chat-popup-right">
+          <span class="ai-chat-popup-author">@{{ qa.author }}</span>
+        </div>
+      </div>
+      <div class="ai-chat-popup-q" *ngIf="qa.question">Q: {{ qa.question }}</div>
+      <div class="ai-chat-popup-a">{{ qa.answer }}</div>
+    </div>
+  </div>
 </div>
