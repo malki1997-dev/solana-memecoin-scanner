@@ -11,7 +11,7 @@ import { environment } from '../environments/environment';
 // Adjust DONATION_POPUP_INTERVAL_MS and DONATION_POPUP_DURATION_MS here as needed
 export const DONATION_POPUP_INTERVAL_MS = 15 * 60 * 1000; // Every 15 minutes (900,000 ms)
 export const DONATION_POPUP_DURATION_MS = 60 * 1000;      // Stays visible for 1 minute (60,000 ms)
-export const SUBSCRIBE_POPUP_INTERVAL_MS = 10 * 60 * 1000; // Every 10 minutes (600,000 ms)
+export const SUBSCRIBE_POPUP_INTERVAL_MS = 3 * 60 * 1000; // Every 10 minutes (600,000 ms)
 export const SUBSCRIBE_POPUP_DURATION_MS = 5 * 1000;       // Stays visible for 5 seconds
 export const SPOTLIGHT_ROTATION_INTERVAL_MS = 150_000;    // Auto-rotate spotlight every 2.5 minutes (150s)
 export const HIGH_AI_SCORE_OVERRIDE_THRESHOLD = 85;       // Immediately override spotlight for new gems >= 85
